@@ -112,6 +112,11 @@ SERIF = next((p for p in ("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf", "C
               if os.path.exists(p)), None)
 
 
+def plain(text: str) -> str:
+    """Times New Roman di Windows memetakan spasi ke U+00A0 saat teks diambil dari PDF."""
+    return text.replace("\xa0", " ")
+
+
 def make_letter(path):
     """Surat dengan huruf tertanam yang dipangkas (subset), seperti PDF dari Word."""
     d = pymupdf.open()
@@ -142,7 +147,7 @@ def test_text_blocks():
         choice = E.replace_text_block(page, para, para.text.replace("Budi Santoso", "Andi Wijaya Kusuma"))
     assert "(pengganti)" not in choice.label, f"huruf yang sama harus ditemukan di komputer ini: {choice.label}"
     d.fonts_added = True
-    txt = page.get_text("text")
+    txt = plain(page.get_text("text"))
     assert "Andi Wijaya Kusuma" in txt and "Budi Santoso" not in txt and "Hormat kami" in txt
     new_blocks = E.text_blocks(page)
     edited = E.block_at(new_blocks, page.search_for("Andi")[0].tl + (1, 1))
@@ -159,7 +164,7 @@ def test_text_blocks():
     out = os.path.join(TMP, "surat_edit.pdf")
     d.save(out)
     assert os.path.getsize(out) < 200_000, "huruf yang disematkan harus dipangkas saat disimpan"
-    assert "Andi Wijaya Kusuma" in pymupdf.open(out)[0].get_text("text")
+    assert "Andi Wijaya Kusuma" in plain(pymupdf.open(out)[0].get_text("text"))
     pymupdf.open(out)[0].get_pixmap(dpi=60).save(os.path.join(TMP, "surat_edit.png"))
     d.undo()
     d.undo()
@@ -348,7 +353,7 @@ def test_clear_area():
     p2 = d2.doc[0]
     r = p2.search_for("Cianjur")[0]
     E.clear_area(p2, (r.x0 - 1, r.y0 - 1, r.x1 + 1, r.y1 + 1))
-    t2 = p2.get_text("text")
+    t2 = plain(p2.get_text("text"))
     assert "Cianjur" not in t2, t2
     assert "Kepada Yth. Bapak Budi Santoso" in t2 and "panjang untuk dibungkus" in t2, \
         "baris di atas dan di bawah area tidak boleh terpotong"
