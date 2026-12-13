@@ -58,7 +58,7 @@ jobs:
           app.py
 
       - name: Zip portabel
-        run: Compress-Archive -Path dist\PrimeDF -DestinationPath "PrimeDF vers. ${{ steps.ver.outputs.version }} portabel.zip"
+        run: Compress-Archive -Path dist\PrimeDF -DestinationPath "PrimeDF-${{ steps.ver.outputs.version }}-portabel.zip"
 
       - name: Pasang Inno Setup
         run: choco upgrade innosetup -y --no-progress
@@ -83,7 +83,7 @@ jobs:
           name: PrimeDF-${{ steps.ver.outputs.version }}
           path: |
             installer/Output/*.exe
-            PrimeDF vers. *.zip
+            PrimeDF-*-portabel.zip
           retention-days: 30
 
       - name: Terbitkan rilis
@@ -95,10 +95,10 @@ jobs:
           target_commitish: ${{ github.sha }}
           files: |
             installer/Output/*.exe
-            PrimeDF vers. *.zip
+            PrimeDF-*-portabel.zip
           body: |
-            Untuk dipasang seperti aplikasi biasa, unduh **PrimeDF Setup ${{ steps.ver.outputs.version }}.exe**, jalankan, lalu ikuti langkahnya. Tidak perlu memasang Python.
+            Untuk dipasang seperti aplikasi biasa, unduh **PrimeDF-Setup-${{ steps.ver.outputs.version }}.exe**, jalankan, lalu ikuti langkahnya. Tidak perlu memasang Python.
 
-            Bila komputer tidak mengizinkan pemasangan, unduh **PrimeDF vers. ${{ steps.ver.outputs.version }} portabel.zip**, ekstrak, lalu jalankan PrimeDF.exe dari folder hasil ekstrak.
+            Bila komputer tidak mengizinkan pemasangan, unduh **PrimeDF-${{ steps.ver.outputs.version }}-portabel.zip**, ekstrak, lalu jalankan PrimeDF.exe dari folder hasil ekstrak.
 
             Pemasang dan aplikasinya belum ditandatangani penerbit, sehingga Windows SmartScreen bisa menampilkan "Windows protected your PC". Pilih More info, lalu Run anyway.

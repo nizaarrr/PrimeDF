@@ -12,9 +12,9 @@ Setiap PDF dibuka di tab dokumennya sendiri, dengan panel gambar mini halaman di
 
 ## Pemasangan
 
-**Cara termudah: pemasang (tanpa Python).** Buka halaman Releases di https://github.com/nizaarrr/PrimeDF/releases, unduh `PrimeDF Setup X.Y.Z.exe` dari versi terbaru, jalankan, lalu ikuti langkahnya seperti memasang aplikasi biasa. Di awal, pemasang menanyakan apakah PrimeDF dipasang untuk semua pengguna (butuh hak admin) atau hanya untuk akun Anda (tanpa hak admin). Pemasang membuat pintasan di menu Start, bisa membuat ikon di Desktop, dan bisa menambahkan PrimeDF ke menu "Buka dengan" untuk berkas PDF. PrimeDF bisa dicopot lewat Settings, Apps. Saat dicopot, data Anda di `%LOCALAPPDATA%\PrimeDF` (ID digital, stempel, berkas terbaru) sengaja tidak dihapus. Untuk memperbarui, jalankan pemasang versi baru; pemasangan lama ditimpa tanpa perlu dicopot dulu.
+**Cara termudah: pemasang (tanpa Python).** Buka halaman Releases di https://github.com/nizaarrr/PrimeDF/releases, unduh `PrimeDF-Setup-X.Y.Z.exe` dari versi terbaru (pada rilis 0.4.0 namanya `PrimeDF.Setup.0.4.0.exe`), jalankan, lalu ikuti langkahnya seperti memasang aplikasi biasa. Di awal, pemasang menanyakan apakah PrimeDF dipasang untuk semua pengguna (butuh hak admin) atau hanya untuk akun Anda (tanpa hak admin). Pemasang membuat pintasan di menu Start, bisa membuat ikon di Desktop, dan bisa menambahkan PrimeDF ke menu "Buka dengan" untuk berkas PDF. PrimeDF bisa dicopot lewat Settings, Apps. Saat dicopot, data Anda di `%LOCALAPPDATA%\PrimeDF` (ID digital, stempel, berkas terbaru) sengaja tidak dihapus. Untuk memperbarui, jalankan pemasang versi baru; pemasangan lama ditimpa tanpa perlu dicopot dulu.
 
-**Versi portabel.** Bila komputer tidak mengizinkan pemasangan, unduh `PrimeDF vers. X.Y.Z portabel.zip` dari halaman yang sama, ekstrak ke lokasi yang bisa Anda tulis (misalnya Documents), lalu jalankan `PrimeDF.exe` di folder hasil ekstrak. Jangan memindahkan `PrimeDF.exe` sendirian, karena file itu membutuhkan isi folder `_internal` di sebelahnya.
+**Versi portabel.** Bila komputer tidak mengizinkan pemasangan, unduh `PrimeDF-X.Y.Z-portabel.zip` dari halaman yang sama (pada rilis 0.4.0 namanya `PrimeDF.vers.0.4.0.portabel.zip`), ekstrak ke lokasi yang bisa Anda tulis (misalnya Documents), lalu jalankan `PrimeDF.exe` di folder hasil ekstrak. Jangan memindahkan `PrimeDF.exe` sendirian, karena file itu membutuhkan isi folder `_internal` di sebelahnya.
 
 Pemasang dan versi portabel dibangun otomatis oleh GitHub Actions di komputer Windows milik GitHub (berkas `.github/workflows/build.yml`), setelah semua uji otomatis lulus. Isi `requirements.txt` dan Python ikut terbungkus di dalamnya.
 
@@ -150,7 +150,7 @@ Catatan galat disimpan di `%LOCALAPPDATA%\PrimeDF\galat.log`, dan daftar berkas 
 
 ## Versi dan pembaruan
 
-Nomor versi ditulis dalam tiga angka, X.Y.Z, dan tercantum di nama pemasang (misalnya `PrimeDF Setup 0.4.0.exe`), di tag rilis GitHub (misalnya `v0.4.0`), serta di tab Berkas, tombol Tentang. Angka terakhir (Z) naik untuk perbaikan kecil dan penyesuaian tampilan. Angka tengah (Y) naik untuk fitur baru, dan angka terakhir kembali ke 0. Angka pertama (X) naik untuk perubahan besar yang mengubah cara kerja aplikasi. Penomoran dimulai dari 0.0.0.
+Nomor versi ditulis dalam tiga angka, X.Y.Z, dan tercantum di nama pemasang (misalnya `PrimeDF-Setup-0.4.1.exe`), di tag rilis GitHub (misalnya `v0.4.0`), serta di tab Berkas, tombol Tentang. Angka terakhir (Z) naik untuk perbaikan kecil dan penyesuaian tampilan. Angka tengah (Y) naik untuk fitur baru, dan angka terakhir kembali ke 0. Angka pertama (X) naik untuk perubahan besar yang mengubah cara kerja aplikasi. Penomoran dimulai dari 0.0.0.
 
 Pengguna pemasang cukup menjalankan pemasang versi baru. Pengguna kode sumber cukup menjalankan `perbarui.bat`.
 
