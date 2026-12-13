@@ -48,8 +48,9 @@ def words_of(doc: pymupdf.Document, ignore_case: bool) -> tuple[list[Word], list
         if not ws:
             empty.append(page.number)
         for w in ws:
-            text = w[4]
-            key = text.casefold() if ignore_case else text
+            text = w[4].replace("\xa0", " ")
+            key = " ".join(text.split())
+            key = key.casefold() if ignore_case else key
             out.append(Word(text, key, page.number, E.to_display_rect(page, w[:4])))
     return out, empty
 

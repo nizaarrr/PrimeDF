@@ -732,6 +732,10 @@ def text_blocks(page: pymupdf.Page) -> list[TextBlock]:
             for sp, t, boxes in pieces:
                 base_style = _span_style(sp, False)
                 for c, box in zip(t, boxes):
+                    if c == "\xa0":
+                        # Huruf Windows (misalnya Times New Roman hasil Word) sering memetakan spasi ke
+                        # spasi tak terputus. Bila dibiarkan, paragraf hasil edit tidak bisa dibungkus.
+                        c = " "
                     ul, strike, hl = marks(g, box, sp["size"] / (0.7 if base_style.script else 1))
                     paras[-1].runs.append((c, replace(base_style, underline=ul, strike=strike, highlight=hl)))
             if i < len(lines) - 1:
@@ -1253,7 +1257,7 @@ def words_text(words: list) -> str:
         key = (w[5], w[6])
         if last is not None:
             out.append("\n" if key != last else " ")
-        out.append(w[4])
+        out.append(w[4].replace("\xa0", " "))
         last = key
     return "".join(out)
 
