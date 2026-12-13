@@ -19,6 +19,18 @@ import printing as P
 import stamps as S
 
 
+
+def _word_installed() -> bool:
+    """Komputer uji otomatis GitHub tidak punya Office; konversi Word hanya diuji bila Word terpasang."""
+    if not sys.platform.startswith("win"):
+        return False
+    import winreg
+    try:
+        winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, "Word.Application"))
+        return True
+    except OSError:
+        return False
+
 def test_printing_plan():
     if ctypes.sizeof(ctypes.c_void_p) == 8:
         assert ctypes.sizeof(P.PRINTDLGW) == 120 and P.PRINTDLGW.hInstance.offset == 56
@@ -47,7 +59,7 @@ def test_create():
     d.new_page().insert_text((72, 72), "PDF sumber")
     d.save(os.path.join(TMP, "sumber.pdf"))
     files = [os.path.join(TMP, n) for n in ("foto.jpg", "logo.png", "sumber.pdf")]
-    if C.find_libreoffice() or sys.platform.startswith("win"):
+    if C.find_libreoffice() or _word_installed():
         from docx import Document
         w = Document()
         w.add_paragraph("Isi surat dari Word.")

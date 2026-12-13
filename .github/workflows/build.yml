@@ -1,0 +1,104 @@
+name: Bangun PrimeDF untuk Windows
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "THIRD_PARTY.txt"]
+  workflow_dispatch:
+    inputs:
+      terbitkan:
+        description: "Terbitkan hasilnya di halaman Releases"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
+      PYTHONWARNINGS: "ignore"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Pasang pustaka
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt "pyinstaller>=6.0"
+
+      - name: Uji otomatis di Windows
+        run: |
+          foreach ($t in Get-ChildItem tests\test_*.py) {
+            Write-Host "== $($t.Name)"
+            python $t.FullName
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+
+      - name: Baca nomor versi
+        id: ver
+        run: |
+          $v = (Select-String -Path core.py -Pattern 'APP_VERSION = "([^"]+)"').Matches[0].Groups[1].Value
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Bangun PrimeDF.exe
+        run: >
+          python -m PyInstaller --noconfirm --clean --windowed --onedir --name PrimeDF
+          --add-data "tessdata;tessdata" --add-data "icons;icons"
+          --collect-all pymupdf --collect-data docx --collect-submodules pdf2docx
+          --hidden-import openpyxl --collect-submodules comtypes
+          --collect-all pyhanko --collect-all pyhanko_certvalidator
+          --collect-submodules oscrypto --collect-submodules asn1crypto
+          app.py
+
+      - name: Zip portabel
+        run: Compress-Archive -Path dist\PrimeDF -DestinationPath "PrimeDF vers. ${{ steps.ver.outputs.version }} portabel.zip"
+
+      - name: Pasang Inno Setup
+        run: choco upgrade innosetup -y --no-progress
+
+      - name: Buat pemasang
+        run: |
+          try {
+            Invoke-WebRequest -UseBasicParsing -OutFile installer\Indonesian.isl `
+              https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/Unofficial/Indonesian.isl
+          } catch { Write-Host "Bahasa Indonesia untuk pemasang tidak terunduh; memakai bahasa Inggris." }
+          $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup *\ISCC.exe", "$env:ProgramFiles\Inno Setup *\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          & $iscc.FullName "/DAppVersion=${{ steps.ver.outputs.version }}" installer\PrimeDF.iss
+          if ($LASTEXITCODE -ne 0 -and (Test-Path installer\Indonesian.isl)) {
+            Write-Host "Mengulang tanpa bahasa Indonesia."
+            Remove-Item installer\Indonesian.isl
+            & $iscc.FullName "/DAppVersion=${{ steps.ver.outputs.version }}" installer\PrimeDF.iss
+          }
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PrimeDF-${{ steps.ver.outputs.version }}
+          path: |
+            installer/Output/*.exe
+            PrimeDF vers. *.zip
+          retention-days: 30
+
+      - name: Terbitkan rilis
+        if: github.event_name == 'workflow_dispatch' && inputs.terbitkan
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: PrimeDF vers. ${{ steps.ver.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          files: |
+            installer/Output/*.exe
+            PrimeDF vers. *.zip
+          body: |
+            Untuk dipasang seperti aplikasi biasa, unduh **PrimeDF Setup ${{ steps.ver.outputs.version }}.exe**, jalankan, lalu ikuti langkahnya. Tidak perlu memasang Python.
+
+            Bila komputer tidak mengizinkan pemasangan, unduh **PrimeDF vers. ${{ steps.ver.outputs.version }} portabel.zip**, ekstrak, lalu jalankan PrimeDF.exe dari folder hasil ekstrak.
+
+            Pemasang dan aplikasinya belum ditandatangani penerbit, sehingga Windows SmartScreen bisa menampilkan "Windows protected your PC". Pilih More info, lalu Run anyway.

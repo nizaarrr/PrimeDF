@@ -56,6 +56,10 @@ Pustaka tanda tangan digital
   dipasang sebagai ketergantungan pyHanko. PrimeDF tidak memakai fitur jaringan pustaka-pustaka ini:
   pemeriksaan tanda tangan berjalan dengan pengambilan data daring dimatikan.
 
+Inno Setup (lisensi Inno Setup, bebas dipakai termasuk untuk keperluan komersial) - https://jrsoftware.org/isinfo.php
+  Dipakai hanya untuk membuat pemasang. Terjemahan bahasa Indonesia untuk pemasang diambil dari
+  repository resmi Inno Setup (Files/Languages/Unofficial/Indonesian.isl).
+
 Python dan Tkinter
   Lisensi: Python Software Foundation License
   https://www.python.org/
