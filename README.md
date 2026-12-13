@@ -1,4 +1,4 @@
-# PrimeDF vers. 0.2.0
+# PrimeDF vers. 0.3.0
 
 PrimeDF adalah aplikasi untuk membaca dan menyunting PDF di Windows. Semua proses berjalan di komputer Anda. Aplikasi ini tidak mengirim berkas, teks, atau data apa pun ke internet, dan tidak memeriksa pembaruan secara otomatis. Internet hanya diperlukan satu kali, yaitu saat pemasangan awal untuk mengunduh pustaka pendukung.
 
@@ -80,6 +80,16 @@ Halaman hasil scan tidak berisi teks, jadi untuk Word dan Excel jalankan "OCR" d
 
 **Stempel.** Klik "Stempel" di tab Ulas, pilih stempel, lalu klik di halaman, atau tarik kotak untuk mengatur ukurannya. Tersedia DISETUJUI, DITOLAK, TELAH DIPERIKSA, DITERIMA (dengan tanggal hari itu), RAHASIA, SEGERA, SALINAN, DRAF, dan ARSIP. "Buat stempel teks…" membuat stempel sendiri dengan pilihan warna dan tanggal. "Tambah stempel dari gambar…" memakai gambar seperti scan cap kantor; latar putih hasil scan bisa dibuat transparan. Stempel buatan sendiri disimpan di komputer ini dan tersedia untuk dokumen berikutnya. Stempel yang sudah ditempel bisa dipindah atau dihapus dengan alat "Pilih" di tab Edit.
 
+**Mengisi formulir.** PDF yang punya kolom isian langsung bisa diisi: klik kolomnya dengan alat Tangan atau Pilih teks. Kolom teks berubah menjadi kotak ketik; Enter menyimpan (Ctrl+Enter untuk kolom beberapa baris), Tab pindah ke kolom berikutnya, Esc membatalkan. Kotak centang dan tombol pilihan berubah saat diklik, dan daftar pilihan membuka menu. Di tab Formulir, "Sorot kolom" memberi garis di sekitar setiap kolom, "Kosongkan" menghapus semua isian, dan "Ratakan" menjadikan isian bagian halaman sehingga tidak bisa diubah lagi. Kolom yang dikunci pembuat formulir (hanya-baca) tidak bisa diisi.
+
+**Tautan.** Klik tautan dengan alat Tangan atau Pilih teks untuk mengikutinya. Tautan ke halaman lain di dokumen langsung berpindah halaman. Alamat web atau surel dibuka di peramban atau aplikasi surel setelah Anda setujui; PrimeDF sendiri tidak mengakses internet. Tautan yang menjalankan berkas atau program lain tidak dibuka. Untuk membuat tautan, pilih alat "Tautan" di tab Formulir lalu tarik kotak di halaman. Dengan alat itu, tautan yang ada tampak bergaris biru dan bisa diklik untuk diubah atau dihapus. "Tautan otomatis" menjadikan setiap alamat web dan surel yang tertulis di halaman bisa diklik.
+
+**Bookmark.** Bilah samping punya dua tampilan: "Halaman" untuk gambar mini dan "Bookmark" untuk daftar isi dokumen. Klik bookmark untuk pindah ke halamannya. Ctrl+B atau tombol "Tambah" di tab Formulir menambah bookmark untuk halaman yang sedang tampil; bila ada teks terpilih, teks itu dipakai sebagai judul. Klik kanan bookmark untuk mengganti nama, memindah, menjadikannya sub-bookmark, mengarahkannya ke halaman yang sedang tampil, atau menghapusnya. Sub-bookmark ikut pindah atau terhapus bersama induknya.
+
+**Memotong halaman.** Pilih alat "Potong" di tab Halaman, tarik kotak bagian halaman yang ingin dipertahankan, lalu pilih halaman yang dipotong: halaman itu saja, semua halaman, atau rentang tertentu. Bagian di luar kotak hanya disembunyikan, sehingga "Batalkan potongan" bisa mengembalikannya. Untuk menghapus data sensitif secara permanen, gunakan Redaksi, bukan potong.
+
+**Password dan izin.** "Kunci & batasi" di tab Lindungi menyimpan salinan berenkripsi AES-256. Isi password pembuka bila berkas hanya boleh dibuka orang tertentu, dan hilangkan centang izin (mencetak, menyalin, mengubah, berkomentar, mengisi formulir, menyusun halaman) untuk membatasi apa yang boleh dilakukan pembacanya. Larangan izin memerlukan password pemilik yang berbeda dari password pembuka. Saat membuka dokumen yang dibatasi, PrimeDF menyebutkan batasannya di baris status dan mematuhinya. Bila Anda memegang password pemiliknya, "Buka izin" membuka semua batasan untuk sesi itu; batasan tetap tersimpan di berkas saat disimpan. Izin dipatuhi oleh aplikasi PDF yang mengikuti standar, tetapi bukan pengaman mutlak, jadi data yang benar-benar rahasia tetap perlu password pembuka.
+
 **Kompres dan OCR.** Di tab Alat, "Kompres" menyimpan versi yang lebih kecil sebagai berkas baru. "OCR" membaca halaman hasil scan sehingga isinya bisa dicari, disalin, dan diberi stabilo; simpan dokumen untuk menerapkan hasilnya. Untuk banyak berkas sekaligus, gunakan tombol di kelompok "Banyak berkas".
 
 ## Pintasan papan ketik
@@ -94,6 +104,8 @@ Halaman hasil scan tidak berisi teks, jadi untuk Word dan Excel jalankan "OCR" d
 | Ctrl+Z / Ctrl+Y | Urungkan / ulangi |
 | Ctrl+F | Cari teks |
 | Ctrl+C | Salin teks terpilih |
+| Ctrl+B | Tambah bookmark untuk halaman ini (di luar mode edit) |
+| Enter / Tab / Esc | Simpan isian kolom / kolom berikutnya / batal (saat mengisi formulir) |
 | Ctrl+tambah / Ctrl+kurang / Ctrl+0 | Perbesar / perkecil / lebar halaman |
 | Page Up / Page Down / Home / End | Pindah halaman |
 | Delete | Hapus objek atau gambar terpilih |
@@ -106,7 +118,7 @@ Halaman hasil scan tidak berisi teks, jadi untuk Word dan Excel jalankan "OCR" d
 
 ## Batasan
 
-PrimeDF belum mendukung pengisian formulir PDF interaktif.
+PrimeDF mengisi formulir yang sudah ada, tetapi belum bisa membuat kolom formulir baru. Formulir XFA (format lama Adobe LiveCycle) dan skrip JavaScript di dalam formulir tidak dijalankan, sehingga hitungan otomatis di formulir seperti itu perlu diisi sendiri.
 
 ## Menambah bahasa OCR
 
@@ -128,4 +140,4 @@ Untuk memperbarui, salin isi zip yang baru ke folder PrimeDF yang lama dan biark
 
 ## Isi folder
 
-`app.py` adalah jendela utama dengan menu pita, dan `tabbar.py` berisi baris tab dokumen. `docview.py` berisi penampil halaman, `editmode.py` berisi mode edit teks dan gambar langsung, `richtext.py` berisi kotak penyunting teks berformat, dan `formatbar.py` berisi tab Format teks. `icons.py` memuat ikon dari folder `icons` dan menampilkan tooltip. `printing.py` berisi pencetakan langsung, `create.py` dan `createui.py` pembuatan PDF dari berkas lain, `pagemarks.py` dan `pagemarksui.py` header, footer, Bates, dan watermark, serta `stamps.py` stempel. `convert.py` berisi konversi ke Word, Excel, dan gambar, dan `convertui.py` berisi jendela pilihannya. `editing.py` berisi operasi penyuntingan, `core.py` berisi pemrosesan kompres, OCR, dan redaksi, dan `panels.py` berisi tema serta jendela alat. Tidak ada satu pun berkas yang membuka koneksi jaringan. `tessdata` berisi data bahasa OCR. Folder `tests` berisi uji otomatis yang bisa dijalankan dengan `.venv\Scripts\python.exe tests\test_core.py` dan `.venv\Scripts\python.exe tests\test_editing.py`, serta `.venv\Scripts\python.exe tests\test_convert.py`. `THIRD_PARTY.txt` berisi keterangan lisensi komponen pihak ketiga.
+`app.py` adalah jendela utama dengan menu pita, dan `tabbar.py` berisi baris tab dokumen. `docview.py` berisi penampil halaman, `editmode.py` berisi mode edit teks dan gambar langsung, `richtext.py` berisi kotak penyunting teks berformat, dan `formatbar.py` berisi tab Format teks. `icons.py` memuat ikon dari folder `icons` dan menampilkan tooltip. `printing.py` berisi pencetakan langsung, `create.py` dan `createui.py` pembuatan PDF dari berkas lain, `pagemarks.py` dan `pagemarksui.py` header, footer, Bates, dan watermark, serta `stamps.py` stempel. `forms.py` dan `formui.py` berisi pengisian formulir, tautan, dan potong halaman, `bookmarks.py` panel bookmark, dan `protect.py` dialog password dan izin. `convert.py` berisi konversi ke Word, Excel, dan gambar, dan `convertui.py` berisi jendela pilihannya. `editing.py` berisi operasi penyuntingan, `core.py` berisi pemrosesan kompres, OCR, dan redaksi, dan `panels.py` berisi tema serta jendela alat. Tidak ada satu pun berkas yang membuka koneksi jaringan; tautan web di dalam PDF hanya diteruskan ke peramban setelah Anda setujui. `tessdata` berisi data bahasa OCR. Folder `tests` berisi uji otomatis (`test_core.py`, `test_editing.py`, `test_convert.py`, `test_v02.py`, dan `test_v03.py`) yang dijalankan satu per satu, misalnya `.venv\Scripts\python.exe tests\test_v03.py`. `THIRD_PARTY.txt` berisi keterangan lisensi komponen pihak ketiga.

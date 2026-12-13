@@ -13,8 +13,11 @@ from tkinter import filedialog, ttk
 import pymupdf
 
 import editing as E
+import forms as F
 import stamps
+from bookmarks import BookmarkPanel
 from editmode import ContentEditor
+from formui import CropDialog, FieldEditor, HotSpots, LinkDialog, draw_hotspots, follow_link
 from panels import BRAND, BRAND_DEEP, DANGER, EDGE, INK, PAPER, SUNKEN, SURFACE, UI_FONT, tab_moves_focus
 
 VIEW_BG = "#D7DED1"     # latar di sekitar halaman; halaman putih tetap jelas (garis tepi 3,1:1)
@@ -24,7 +27,7 @@ HIT_COLOR = "#B35C00"
 IMAGE_TYPES = [("Gambar", "*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff"), ("Semua berkas", "*.*")]
 
 TOOL_HINTS = {
-    "tangan": "Tarik halaman untuk menggeser tampilan.",
+    "tangan": "Tarik halaman untuk menggeser tampilan. Klik kolom formulir untuk mengisinya, klik tautan untuk membukanya.",
     "teks": "Tarik di atas teks untuk memilihnya. Ctrl+C menyalin; klik kanan untuk stabilo atau coret.",
     "objek": "Klik anotasi untuk memilihnya, tarik untuk memindah, klik ganda untuk mengubah teksnya, Delete untuk menghapus.",
     "edit": "Klik teks untuk mengetik langsung, tarik untuk memindah. Klik gambar untuk memilih; Delete menghapus.",
@@ -42,11 +45,15 @@ TOOL_HINTS = {
     "pena": "Tarik untuk menulis atau menggambar bebas.",
     "catatan": "Klik di halaman untuk menempel catatan.",
     "stempel": "Klik di halaman untuk menempel stempel, atau tarik kotak untuk mengatur ukurannya.",
+    "tautan": "Tarik kotak untuk membuat tautan. Klik tautan yang ada (bergaris biru) untuk mengubah atau menghapusnya.",
+    "potong": "Tarik kotak bagian halaman yang ingin dipertahankan.",
 }
 
 MARKUP_TOOL = {"stabilo": "highlight", "garis_bawah": "underline", "coret": "strikeout"}
 TOOL_HINTS_NAMES = {"stabilo": "Stabilo", "garis_bawah": "Garis bawah", "coret": "Coret"}
-DRAG_RECT_TOOLS = {"tutup_putih", "kotak", "elips", "gambar", "hapus_area", "stempel"}
+DRAG_RECT_TOOLS = {"tutup_putih", "kotak", "elips", "gambar", "hapus_area", "stempel", "tautan", "potong"}
+CLICK_TOOLS = ("tangan", "teks")  # alat yang mengisi formulir dan membuka tautan saat diklik
+ANNOT = pymupdf.PDF_PERM_ANNOTATE
 
 
 def wheel_steps(e) -> int:
@@ -119,6 +126,10 @@ class DocView(ttk.Frame):
         self.pen_points: list = []
         self._render_job = None
         self.content = ContentEditor(self)
+        self.hot = HotSpots(self)
+        self.fields = FieldEditor(self)
+        self.click = None
+        self._annot_page = None
         self._build()
 
     @property
@@ -147,11 +158,18 @@ class DocView(ttk.Frame):
 
         side = ttk.Frame(body)
         side.pack(side="left", fill="y")
-        ttk.Label(side, text="Halaman", style="Muted.TLabel", padding=(8, 4)).pack(anchor="w")
+        self.side_mode = tk.StringVar(value="thumbs")
+        seg = ttk.Frame(side, padding=(6, 4))
+        seg.pack(fill="x")
+        for text, val in (("Halaman", "thumbs"), ("Bookmark", "marks")):
+            ttk.Radiobutton(seg, text=text, value=val, variable=self.side_mode, style="Side.Toolbutton",
+                            command=self._switch_side).pack(side="left", padx=(0, 2))
         self.thumb_w = int(110 * s)
-        self.thumbs = tk.Canvas(side, width=self.thumb_w + int(28 * s), background=SUNKEN, highlightthickness=0,
-                                cursor="hand2", takefocus=0)
-        tvs = ttk.Scrollbar(side, orient="vertical", command=self.thumbs.yview)
+        self.thumb_box = ttk.Frame(side)
+        self.thumb_box.pack(fill="both", expand=True)
+        self.thumbs = tk.Canvas(self.thumb_box, width=self.thumb_w + int(28 * s), background=SUNKEN,
+                                highlightthickness=0, cursor="hand2", takefocus=0)
+        tvs = ttk.Scrollbar(self.thumb_box, orient="vertical", command=self.thumbs.yview)
         self.thumbs.configure(yscrollcommand=lambda a, b: (tvs.set(a, b), self._schedule_render()))
         self.thumbs.pack(side="left", fill="y", expand=True)
         tvs.pack(side="left", fill="y")
@@ -159,6 +177,7 @@ class DocView(ttk.Frame):
         self.thumb_items: dict[int, int] = {}
         self.thumb_photos: dict[int, tuple] = {}
         self.thumb_layout: list[tuple[float, float, float]] = []
+        self.bookmarks = BookmarkPanel(side, self)
 
         main = ttk.Frame(body)
         main.pack(side="left", fill="both", expand=True)
@@ -200,8 +219,46 @@ class DocView(ttk.Frame):
         c.bind("<Control-c>", lambda e: self.copy_selection())
         c.bind("<Escape>", lambda e: self.clear_selection())
         c.bind("<Enter>", lambda e: self._update_cursor())
-        c.bind("<Motion>", lambda e: self.content.on_hover(e) if self.content.active else None)
+        c.bind("<Motion>", self._hover)
         self.refresh(relayout=True)
+
+    def _switch_side(self):
+        if self.side_mode.get() == "marks":
+            self.thumb_box.pack_forget()
+            self.bookmarks.pack(fill="both", expand=True)
+            self.bookmarks.refresh()
+        else:
+            self.bookmarks.pack_forget()
+            self.thumb_box.pack(fill="both", expand=True)
+            self._schedule_render()
+
+    def show_bookmarks(self):
+        self.side_mode.set("marks")
+        self._switch_side()
+
+    def page_visible(self, pno: int, disp: pymupdf.Rect) -> bool:
+        y, x, _w, _h = self.layout[pno]
+        top, bottom = self.canvas.canvasy(0), self.canvas.canvasy(self.canvas.winfo_height())
+        return top <= y + disp.y0 * self.zoom and y + disp.y1 * self.zoom <= bottom
+
+    def _hover(self, e):
+        if self.content.active:
+            self.content.on_hover(e)
+            return
+        tool = self.app.tool.get()
+        if tool not in CLICK_TOOLS + ("tautan",):
+            return
+        cx, cy = self._event_xy(e)
+        pno = self._page_at(cx, cy)
+        hot = None
+        if pno is not None:
+            disp = self._to_display(pno, cx, cy)
+            hot = self.hot.link_at(pno, disp) if tool == "tautan" else (
+                self.hot.field_at(pno, disp) or self.hot.link_at(pno, disp))
+        if hot is not None:
+            self.canvas.configure(cursor="hand2")
+        else:
+            self._update_cursor()
 
     def _wheel(self, e):
         if e.state & 0x0004:
@@ -224,6 +281,8 @@ class DocView(ttk.Frame):
 
     def refresh(self, relayout: bool = False, keep_page: Optional[int] = None):
         """Gambar ulang setelah dokumen berubah. relayout=True bila ukuran atau jumlah halaman berubah."""
+        self.fields.commit()
+        self._annot_page = None  # halaman yang masih dipegang membuat PyMuPDF memakai daftar tautan lama
         self.generation += 1
         self.words_cache.clear()
         self.content.reset()
@@ -236,6 +295,8 @@ class DocView(ttk.Frame):
             self._layout_thumbs()
             self.go_to(min(page, self.doc.page_count - 1), select_thumb=False)
         self._schedule_render()
+        if self.side_mode.get() == "marks":
+            self.bookmarks.refresh()
         self.app.on_view_changed(self)
 
     def _on_configure(self, _e=None):
@@ -261,6 +322,7 @@ class DocView(ttk.Frame):
     def _relayout(self):
         # Kotak edit teks menempel di kanvas; terapkan dulu sebelum kanvas digambar ulang.
         self.content.commit()
+        self.fields.commit()
         page = self.current_page if self.layout else 0
         offset = 0.0
         if self.layout and page < len(self.layout):
@@ -454,6 +516,7 @@ class DocView(ttk.Frame):
         c = self.canvas
         c.delete("ov")
         visible = set(self._visible_pages())
+        draw_hotspots(self, visible)
         if self.sel_pno is not None and self.sel_pno in visible:
             for w in self.sel_words:
                 c.create_rectangle(*self._to_canvas_rect(self.sel_pno, w[:4]), outline="", fill=SELECT_FILL,
@@ -495,8 +558,21 @@ class DocView(ttk.Frame):
             self.content.press(e)
             return
         self.content.commit()
+        self.fields.commit()
         self.canvas.focus_set()
         cx, cy = self._event_xy(e)
+        self.click = None
+        if tool in CLICK_TOOLS:
+            pno = self._page_at(cx, cy)
+            if pno is not None:
+                disp = self._to_display(pno, cx, cy)
+                field = self.hot.field_at(pno, disp)
+                if field is not None:
+                    self.fields.activate(pno, field, e)
+                    return "break"
+                link = self.hot.link_at(pno, disp)
+                if link is not None:
+                    self.click = (e.x, e.y, link)
         if tool == "tangan":
             self.canvas.scan_mark(e.x, e.y)
             return
@@ -576,6 +652,16 @@ class DocView(ttk.Frame):
         if tool == "edit":
             self.content.release(e)
             return
+        click, self.click = self.click, None
+        if click and abs(e.x - click[0]) + abs(e.y - click[1]) < 5:
+            # Klik tanpa menggeser di atas tautan: ikuti tautannya.
+            if self.temp_item:
+                self.canvas.delete(self.temp_item)
+                self.temp_item = None
+            self.drag = None
+            self.clear_selection()
+            follow_link(self, click[2])
+            return
         if self.temp_item:
             self.canvas.delete(self.temp_item)
             self.temp_item = None
@@ -593,7 +679,7 @@ class DocView(ttk.Frame):
             if tool in MARKUP_TOOL:
                 if self.sel_words:
                     words = [w[:4] for w in self.sel_words]
-                    with self.document.op(TOOL_HINTS_NAMES.get(tool, tool)):
+                    with self.document.op(TOOL_HINTS_NAMES.get(tool, tool), need=ANNOT):
                         E.add_markup(self.doc[pno], MARKUP_TOOL[tool], words)
                     self.clear_selection(redraw=False)
                     self.changed()
@@ -603,7 +689,7 @@ class DocView(ttk.Frame):
                 annot = self._annot(self.sel_annot)
                 if annot is not None and E.can_move(annot):
                     dx, dy = (end.x - start.x), (end.y - start.y)
-                    with self.document.op("Pindah anotasi"):
+                    with self.document.op("Pindah anotasi", need=ANNOT):
                         E.move_annot(self.doc[pno], self._annot(self.sel_annot), dx, dy)
                     self.changed()
                 elif annot is not None:
@@ -611,13 +697,13 @@ class DocView(ttk.Frame):
             elif tool == "tambah_teks":
                 text = TextDialog(self, "Tambah teks", "Isi kotak teks:").result
                 if text and text.strip():
-                    with self.document.op("Tambah teks"):
+                    with self.document.op("Tambah teks", need=ANNOT):
                         E.add_text_box(self.doc[pno], start, text, self.app.font_size.get(), self.app.color.get())
                     self.changed()
             elif tool == "catatan":
                 text = TextDialog(self, "Catatan", "Isi catatan:").result
                 if text and text.strip():
-                    with self.document.op("Tambah catatan"):
+                    with self.document.op("Tambah catatan", need=ANNOT):
                         E.add_note(self.doc[pno], start, text)
                     self.changed()
             elif tool == "gambar":
@@ -637,9 +723,21 @@ class DocView(ttk.Frame):
                                                  w * k, h * k)
                 else:
                     target = stamps.default_rect(start, w, h)
-                with self.document.op("Stempel"):
+                with self.document.op("Stempel", need=ANNOT):
                     stamps.place(self.doc[pno], target, png, stamps.name_of(item))
                 self.changed()
+            elif tool == "tautan":
+                if big_enough:
+                    self.new_link(pno, rect)
+                else:
+                    link = self.hot.link_at(pno, start)
+                    if link is not None:
+                        self._link_menu(pno, link, e)
+            elif tool == "potong" and big_enough:
+                if rect.width < E.MIN_CROP or rect.height < E.MIN_CROP:
+                    self.app.set_status("Kotak terlalu kecil. Sisakan paling sedikit 1,3 cm di setiap sisi.")
+                else:
+                    self.crop(pno, rect)
             elif tool == "tutup_putih" and big_enough:
                 with self.document.op("Tutup putih"):
                     E.whiteout(self.doc[pno], rect)
@@ -650,16 +748,16 @@ class DocView(ttk.Frame):
                 self.changed()
                 self.app.set_status("Isi area dihapus. Ctrl+Z untuk mengurungkan.")
             elif tool in ("kotak", "elips") and big_enough:
-                with self.document.op("Gambar " + tool):
+                with self.document.op("Gambar " + tool, need=ANNOT):
                     E.add_shape(self.doc[pno], tool, rect, self.app.color.get(), self.app.stroke.get())
                 self.changed()
             elif tool in ("garis", "panah") and drag["moved"] and (abs(end.x - start.x) + abs(end.y - start.y)) * self.zoom > 6:
-                with self.document.op("Gambar " + tool):
+                with self.document.op("Gambar " + tool, need=ANNOT):
                     E.add_line(self.doc[pno], start, end, self.app.color.get(), self.app.stroke.get(),
                                arrow=tool == "panah")
                 self.changed()
             elif tool == "pena" and len(self.pen_points) > 1:
-                with self.document.op("Coretan pena"):
+                with self.document.op("Coretan pena", need=ANNOT):
                     E.add_ink(self.doc[pno], self.pen_points, self.app.color.get(), self.app.stroke.get())
                 self.changed()
         except Exception as ex:  # noqa: BLE001
@@ -699,7 +797,7 @@ class DocView(ttk.Frame):
         if new is None:
             return
         pno, xref = self.sel_annot
-        with self.document.op("Ubah teks"):
+        with self.document.op("Ubah teks", need=ANNOT):
             page = self.doc[pno]
             a = page.load_annot(xref)
             if kind == "FreeText":
@@ -717,7 +815,7 @@ class DocView(ttk.Frame):
         if annot is None:
             return
         label = E.annot_label(annot)
-        with self.document.op(f"Hapus {label}"):
+        with self.document.op(f"Hapus {label}", need=ANNOT):
             page = self.doc[pno]
             page.delete_annot(page.load_annot(xref))
         self.sel_annot = None
@@ -739,6 +837,10 @@ class DocView(ttk.Frame):
             menu.add_command(label="Coret", command=lambda: self.markup_selection("strikeout"))
         else:
             pno = self._page_at(cx, cy)
+            link = self.hot.link_at(pno, self._to_display(pno, cx, cy)) if pno is not None else None
+            if link is not None:
+                self._link_menu(pno, link, e)
+                return
             if pno is not None:
                 page = self.doc[pno]
                 annot = E.annot_at(page, E.to_page_point(page, self._to_display(pno, cx, cy)))
@@ -765,6 +867,9 @@ class DocView(ttk.Frame):
 
     def copy_selection(self):
         text = self.selected_text()
+        if text and not self.document.allowed(pymupdf.PDF_PERM_COPY):
+            self.app.set_status("Pembuat dokumen tidak mengizinkan menyalin teks.")
+            return "break"
         if text:
             self.clipboard_clear()
             self.clipboard_append(text)
@@ -775,13 +880,63 @@ class DocView(ttk.Frame):
         if not self.sel_words or self.sel_pno is None:
             self.app.set_status("Pilih teks dulu dengan alat \"Pilih teks\".")
             return
-        with self.document.op({"highlight": "Stabilo", "underline": "Garis bawah", "strikeout": "Coret"}[kind]):
+        with self.document.op({"highlight": "Stabilo", "underline": "Garis bawah", "strikeout": "Coret"}[kind],
+                              need=ANNOT):
             E.add_markup(self.doc[self.sel_pno], kind, [w[:4] for w in self.sel_words])
         self.clear_selection(redraw=False)
         self.changed()
 
     def changed(self, relayout: bool = False):
         self.refresh(relayout=relayout)
+
+    def after_save(self):
+        """Menyimpan dengan pembersihan menomori ulang objek PDF di memori, jadi rujukan lama dibuang."""
+        self.clear_selection(redraw=False)
+        self.refresh()
+
+    def _link_menu(self, pno: int, link: dict, e):
+        menu = tk.Menu(self, tearoff=0, background=SURFACE, foreground=INK, activebackground=BRAND,
+                       activeforeground=INK, font=(UI_FONT, 10))
+        menu.add_command(label=F.describe(link)[:70], state="disabled")
+        menu.add_separator()
+        menu.add_command(label="Buka tautan", command=lambda: follow_link(self, link))
+        menu.add_command(label="Ubah tautan…", command=lambda: self.edit_link(pno, link))
+        menu.add_command(label="Hapus tautan", command=lambda: self.delete_link(pno, link))
+        menu.tk_popup(e.x_root, e.y_root)
+
+    def new_link(self, pno: int, rect: pymupdf.Rect):
+        target = LinkDialog(self, self.doc.page_count, pno).result
+        if not target:
+            return
+        with self.document.op("Tambah tautan", need=ANNOT):
+            F.add_link(self.doc[pno], rect, target)
+        self.changed()
+        self.app.set_status("Tautan ditambahkan. Klik dengan alat Tangan untuk mencobanya.")
+
+    def edit_link(self, pno: int, link: dict):
+        target = LinkDialog(self, self.doc.page_count, pno, link).result
+        if not target:
+            return
+        with self.document.op("Ubah tautan", need=ANNOT):
+            F.update_link(self.doc[pno], link, target)
+        self.changed()
+
+    def delete_link(self, pno: int, link: dict):
+        with self.document.op("Hapus tautan", need=ANNOT):
+            F.delete_link(self.doc[pno], link)
+        self.changed()
+        self.app.set_status("Tautan dihapus. Ctrl+Z untuk mengurungkan.")
+
+    def crop(self, pno: int, rect: pymupdf.Rect):
+        res = CropDialog(self, rect, pno, self.doc.page_count).result
+        if not res:
+            return
+        with self.document.op("Potong halaman"):
+            n = E.crop_pages(self.doc, res["pages"], rect)
+        self.refresh(relayout=True, keep_page=pno)
+        skipped = len(res["pages"]) - n
+        extra = f" {skipped} halaman dilewati karena kotaknya di luar halaman itu." if skipped else ""
+        self.app.set_status(f"{n} halaman dipotong. Batalkan potongan di tab Halaman bila perlu.{extra}")
 
     def open_find(self):
         if not self.findbar.winfo_ismapped():

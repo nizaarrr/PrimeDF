@@ -21,8 +21,10 @@ import pymupdf
 
 import core
 import editing as E
+import forms as F
 from docview import TOOL_HINTS, DocView, wheel_steps
 import printing
+from protect import ProtectDialog
 import stamps
 from convertui import ConvertDialog, open_external
 from createui import CreatePdfDialog
@@ -162,6 +164,7 @@ class App:
             except Exception:  # noqa: BLE001
                 pass
         self.root = tk.Tk()
+        self.root.report_callback_exception = self._callback_error
         self.root.title(core.APP_NAME)
         self.root.configure(background=PAPER)
         self.scale = max(1.0, self.root.winfo_fpixels("1i") / 96.0)
@@ -185,6 +188,7 @@ class App:
         self.stamp_item: Optional[dict] = None
         self.font_size = tk.IntVar(value=12)
         self.stroke = tk.DoubleVar(value=1.5)
+        self.form_highlight = tk.BooleanVar(value=True)
         self.recent = load_recent()
         self.fonts_ready = False
         self.views: list[DocView] = []
@@ -229,6 +233,13 @@ class App:
                bordercolor=[("focus", BRAND_DEEP), ("active", BRAND_DEEP)],
                lightcolor=[("focus", BRAND_DEEP), ("pressed", "#DCEBCF"), ("active", BRAND_TINT)],
                darkcolor=[("focus", BRAND_DEEP), ("pressed", "#DCEBCF"), ("active", BRAND_TINT)])
+        st.configure("Side.Toolbutton", background=PAPER, foreground=INK, bordercolor=EDGE, lightcolor=PAPER,
+                     darkcolor=PAPER, padding=(8, 2), anchor="center", width=0)
+        st.map("Side.Toolbutton",
+               background=[("selected", BRAND), ("active", BRAND_TINT)],
+               bordercolor=[("selected", BRAND_DEEP), ("focus", BRAND_DEEP)],
+               lightcolor=[("selected", BRAND), ("active", BRAND_TINT)],
+               darkcolor=[("selected", BRAND), ("active", BRAND_TINT)])
         st.configure("RibTool.Toolbutton", background=SURFACE, foreground=INK, bordercolor=SURFACE,
                      lightcolor=SURFACE, darkcolor=SURFACE, padding=(8, 3), anchor="center", width=0)
         st.map("RibTool.Toolbutton",
@@ -451,6 +462,28 @@ class App:
             self._tool(g, text, val, icon=ic, only=True)
         self._style_controls(t, with_font=False)
 
+        t = tab("Formulir")
+        g = self._group(t, "Isi formulir")
+        self._tool(g, "Isi", "tangan", icon="hand",
+                   tip="Klik kolom untuk mengisinya. Alat Pilih teks juga bisa mengisi kolom.")
+        b = ttk.Checkbutton(g, text="Sorot kolom", variable=self.form_highlight, style="RibTool.Toolbutton",
+                            command=lambda: self._view_do(lambda v: v._draw_overlays()))
+        self._decorate(b, "Sorot kolom", "fields", False, "Beri garis di sekitar setiap kolom formulir")
+        b.pack(side="left", padx=1, fill="y")
+        self.doc_widgets.append(b)
+        self._btn(g, "Kosongkan", self.reset_form, icon="reset", tip="Kosongkan semua isian formulir")
+        self._btn(g, "Ratakan", self.flatten_form, icon="flatten",
+                  tip="Jadikan isian bagian halaman sehingga tidak bisa diubah lagi")
+        g = self._group(t, "Tautan")
+        self._tool(g, "Tautan", "tautan", icon="link_add", tip="Tarik kotak untuk membuat tautan")
+        self._btn(g, "Tautan otomatis", self.auto_links, icon="auto_link",
+                  tip="Jadikan alamat web dan surel yang tertulis di halaman bisa diklik")
+        g = self._group(t, "Bookmark")
+        self._btn(g, "Tambah", lambda: self._view_do(lambda v: (v.show_bookmarks(), v.bookmarks.add_current())),
+                  icon="bookmark_add", tip="Tambah bookmark untuk halaman ini (Ctrl+B)")
+        self._btn(g, "Panel bookmark", lambda: self._view_do(lambda v: v.show_bookmarks()),
+                  icon="bookmarks_panel", tip="Tampilkan daftar bookmark di bilah samping")
+
         t = tab("Halaman")
         g = self._group(t, "Halaman ini")
         self._btn(g, "Putar ke kiri", lambda: self.page_op("rot", -90), icon="rot_left", only=True)
@@ -472,6 +505,9 @@ class App:
                   tip="Nomor Bates berurutan, misalnya KPP-000001")
         self._btn(g, "Watermark", lambda: self.open_marks("wm"), icon="watermark",
                   tip="Teks atau gambar samar di setiap halaman, misalnya RAHASIA")
+        g = self._group(t, "Potong")
+        self._tool(g, "Potong", "potong", icon="crop", tip="Tarik kotak bagian halaman yang dipertahankan")
+        self._btn(g, "Batalkan potongan", self.uncrop, icon="uncrop", tip="Kembalikan halaman ke ukuran asli")
         g = self._group(t, "Ambil halaman")
         self._btn(g, "Ekstrak", self.extract_pages, icon="extract", tip="Simpan sebagian halaman sebagai PDF baru")
         self._btn(g, "Pisahkan", self.split_document, icon="split", tip="Pecah dokumen menjadi beberapa PDF")
@@ -481,11 +517,13 @@ class App:
         self._btn(g, "Redaksi permanen", self.open_redaction, icon="redact",
                   tip="Hapus permanen NIK, NPWP, dan data lain")
         self._btn(g, "Bersihkan metadata", self.clean_metadata, icon="metadata")
-        g = self._group(t, "Password")
-        self._btn(g, "Kunci dengan password", self.save_with_password, icon="lock",
-                  tip="Simpan salinan berpassword (AES-256)")
+        g = self._group(t, "Password & izin")
+        self._btn(g, "Kunci & batasi", self.protect_dialog, icon="lock",
+                  tip="Simpan salinan dengan password dan izin (AES-256)")
         self.pw_remove_btn = self._btn(g, "Buka kunci", self.save_without_password, icon="unlock",
-                                       tip="Simpan salinan tanpa password")
+                                       tip="Simpan salinan tanpa password dan tanpa batasan")
+        self.perm_btn = self._btn(g, "Buka izin", self.unlock_permissions, icon="permissions",
+                                  tip="Masukkan password pemilik untuk membuka batasan di sesi ini")
 
         t = tab("Alat")
         g = self._group(t, "Konversi")
@@ -602,6 +640,9 @@ class App:
         r.bind_all("<Control-z>", guarded(self.undo))
         r.bind_all("<Control-y>", guarded(self.redo))
         r.bind_all("<Control-Z>", guarded(self.redo))
+        # Di mode edit, Ctrl+B berarti tebal; jangan sampai malah membuka dialog bookmark.
+        r.bind_all("<Control-b>", guarded(lambda: None if self.tool.get() == "edit" else self._view_do(
+            lambda v: (v.show_bookmarks(), v.bookmarks.add_current()))))
         r.bind_all("<Control-f>", lambda e: (self._view_do(lambda v: v.open_find()), "break")[1])
         r.bind_all("<Control-plus>", guarded(lambda: self._view_do(lambda v: v.zoom_by(1.2))))
         r.bind_all("<Control-equal>", guarded(lambda: self._view_do(lambda v: v.zoom_by(1.2))))
@@ -657,8 +698,19 @@ class App:
         self.status_lbl.configure(text=text)
 
     def report_error(self, title: str, ex: Exception):
+        if isinstance(ex, E.Dibatasi):
+            messagebox.showinfo(core.APP_NAME, str(ex), parent=self.root)
+            return
         log_error(traceback.format_exc())
         show_error(self.root, title, ex)
+
+    def _callback_error(self, exc, val, tb):
+        """Galat yang lolos dari tombol atau tikus tidak boleh hilang diam-diam."""
+        if isinstance(val, E.Dibatasi):
+            messagebox.showinfo(core.APP_NAME, str(val), parent=self.root)
+            return
+        log_error("".join(traceback.format_exception(exc, val, tb)))
+        show_error(self.root, "Terjadi galat.", val)
 
     def _update_state(self):
         v = self.view
@@ -680,6 +732,7 @@ class App:
         self.q_redo.state(["!disabled"] if has and v.document.can_redo() else ["disabled"])
         if has:
             self.pw_remove_btn.state(["!disabled"] if v.document.encrypted else ["disabled"])
+            self.perm_btn.state(["!disabled"] if v.document.denied() else ["disabled"])
         title = core.APP_NAME
         if has:
             title = f"{'* ' if v.document.dirty else ''}{v.document.title} · {core.APP_NAME}"
@@ -732,6 +785,7 @@ class App:
         """Terapkan kotak edit teks yang masih terbuka sebelum menyimpan, menutup, atau mengurungkan."""
         for v in self.views:
             v.content.commit()
+            v.fields.commit()
 
     def _zoom_entered(self):
         v = self.view
@@ -817,7 +871,15 @@ class App:
         self.tabs.select(view)
         self.recent = [path] + [p for p in self.recent if not same_file(p, path)]
         save_recent(self.recent)
-        self.set_status(f"Membuka {document.title}: {document.doc.page_count} halaman.")
+        note = f"Membuka {document.title}: {document.doc.page_count} halaman."
+        denied = document.denied()
+        if denied:
+            note += " Pembuat dokumen tidak mengizinkan " + ", ".join(denied) + "."
+        else:
+            n_fields = F.count_fields(document.doc)
+            if n_fields:
+                note += f" Ada {n_fields} kolom formulir; klik kolom untuk mengisinya."
+        self.set_status(note)
         self.root.after(50, lambda: view.fit("width"))
 
     def _ask_unsaved(self, view: DocView) -> bool:
@@ -893,6 +955,7 @@ class App:
         self.commit_edits()
         try:
             v.document.save()
+            v.after_save()
         except Exception as ex:  # noqa: BLE001
             self.report_error("Gagal menyimpan. Coba \"Simpan sebagai\" ke lokasi lain.", ex)
             return False
@@ -921,6 +984,7 @@ class App:
             return
         try:
             v.document.save(path)
+            v.after_save()
         except Exception as ex:  # noqa: BLE001
             self.report_error("Gagal menyimpan.", ex)
             return
@@ -962,22 +1026,22 @@ class App:
         cur = v.current_page
         try:
             if kind == "rot":
-                with v.document.op("Putar halaman"):
+                with v.document.op("Putar halaman", need=pymupdf.PDF_PERM_ASSEMBLE):
                     E.rotate_pages(doc, [cur], arg)
                 v.refresh(relayout=True, keep_page=cur)
             elif kind == "del":
-                with v.document.op("Hapus halaman"):
+                with v.document.op("Hapus halaman", need=pymupdf.PDF_PERM_ASSEMBLE):
                     E.delete_pages(doc, [cur])
                 v.refresh(relayout=True, keep_page=min(cur, v.doc.page_count - 1))
                 self.set_status(f"Halaman {cur + 1} dihapus. Ctrl+Z untuk mengurungkan.")
             elif kind == "move":
                 to = cur + arg
                 if 0 <= to < doc.page_count:
-                    with v.document.op("Pindah halaman"):
+                    with v.document.op("Pindah halaman", need=pymupdf.PDF_PERM_ASSEMBLE):
                         E.move_page(doc, cur, to)
                     v.refresh(relayout=True, keep_page=to)
             elif kind == "blank":
-                with v.document.op("Halaman kosong"):
+                with v.document.op("Halaman kosong", need=pymupdf.PDF_PERM_ASSEMBLE):
                     E.insert_blank(doc, cur + 1, like=cur)
                 v.refresh(relayout=True, keep_page=cur + 1)
             elif kind == "insert_pdf":
@@ -992,7 +1056,7 @@ class App:
                     pw = ask_password(self.root, path)
                     if pw is None:
                         return
-                with v.document.op("Sisipkan halaman"):
+                with v.document.op("Sisipkan halaman", need=pymupdf.PDF_PERM_ASSEMBLE):
                     n = E.insert_pdf(v.doc, path, cur + 1, pw)
                 v.refresh(relayout=True, keep_page=cur + 1)
                 self.set_status(f"{n} halaman disisipkan setelah halaman {cur + 1}.")
@@ -1001,9 +1065,17 @@ class App:
         except Exception as ex:  # noqa: BLE001
             self.report_error("Operasi halaman gagal.", ex)
 
+    def _permit(self, v, perm: int) -> bool:
+        if v.document.allowed(perm):
+            return True
+        label = dict(E.PERMISSIONS).get(perm, "tindakan ini")
+        messagebox.showinfo(core.APP_NAME, f"Pembuat dokumen tidak mengizinkan {label}. Bila Anda memegang "
+                                           "password pemiliknya, pilih Buka izin di tab Lindungi.", parent=self.root)
+        return False
+
     def extract_pages(self):
         v = self.view
-        if v is None:
+        if v is None or not self._permit(v, pymupdf.PDF_PERM_ASSEMBLE):
             return
         cur = v.current_page + 1
         dlg = RangeDialog(self.root, "Ekstrak halaman", v.doc.page_count, str(cur), split=False)
@@ -1023,7 +1095,7 @@ class App:
 
     def split_document(self):
         v = self.view
-        if v is None:
+        if v is None or not self._permit(v, pymupdf.PDF_PERM_ASSEMBLE):
             return
         n = v.doc.page_count
         half = max(1, n // 2)
@@ -1073,36 +1145,59 @@ class App:
         self.on_view_changed(v)
         self.set_status("Metadata (penulis, judul, aplikasi pembuat) dihapus. Simpan untuk menerapkannya.")
 
-    def save_with_password(self):
+    def protect_dialog(self):
         v = self.view
         if v is None:
             return
-        pw1 = simpledialog.askstring(core.APP_NAME, "Password baru untuk membuka berkas:", show="*", parent=self.root)
-        if not pw1:
+        if v.document.denied():
+            messagebox.showinfo(core.APP_NAME, "Dokumen ini sudah dibatasi pembuatnya. Pilih Buka izin dan masukkan "
+                                               "password pemilik sebelum mengganti password atau izinnya.",
+                                parent=self.root)
             return
-        pw2 = simpledialog.askstring(core.APP_NAME, "Ketik ulang password:", show="*", parent=self.root)
-        if pw1 != pw2:
-            messagebox.showerror(core.APP_NAME, "Kedua password tidak sama. Tidak ada yang disimpan.", parent=self.root)
+        self.commit_edits()
+        opt = ProtectDialog(self.root).result
+        if not opt:
             return
-        out = self._ask_save_path(v, "_terkunci", "Simpan salinan dengan password")
+        out = self._ask_save_path(v, "_terkunci", "Simpan salinan terkunci")
         if not out:
             return
         try:
-            v.document.save(out, user_pw=pw1)
+            v.document.save(out, user_pw=opt["user_pw"], owner_pw=opt["owner_pw"], permissions=opt["permissions"])
+            v.after_save()
         except Exception as ex:  # noqa: BLE001
-            self.report_error("Gagal menyimpan dengan password.", ex)
+            self.report_error("Gagal menyimpan salinan terkunci.", ex)
             return
-        self.set_status(f"Salinan berpassword (AES-256) tersimpan: {out}")
+        parts = ["password pembuka" if opt["user_pw"] else "", "batasan izin" if opt["owner_pw"] else ""]
+        self.set_status(f"Salinan dengan {' dan '.join(p for p in parts if p)} (AES-256) tersimpan: {out}")
+
+    def unlock_permissions(self):
+        v = self.view
+        if v is None or not v.document.denied():
+            return
+        pw = simpledialog.askstring(core.APP_NAME, "Password pemilik dokumen:", show="*", parent=self.root)
+        if not pw:
+            return
+        if v.document.unlock(pw):
+            self.set_status("Semua izin terbuka untuk sesi ini. Batasan tetap tersimpan di berkas saat disimpan.")
+            self._update_state()
+        else:
+            messagebox.showerror(core.APP_NAME, "Password pemilik salah.", parent=self.root)
 
     def save_without_password(self):
         v = self.view
         if v is None:
+            return
+        if v.document.denied():
+            messagebox.showinfo(core.APP_NAME, "Pembuat dokumen membatasi izinnya. Pilih Buka izin dan masukkan "
+                                               "password pemilik sebelum menyimpan salinan tanpa kunci.",
+                                parent=self.root)
             return
         out = self._ask_save_path(v, "_tanpa_password", "Simpan salinan tanpa password")
         if not out:
             return
         try:
             v.document.save(out, remove_password=True)
+            v.after_save()
         except Exception as ex:  # noqa: BLE001
             self.report_error("Gagal menyimpan.", ex)
             return
@@ -1129,7 +1224,7 @@ class App:
 
     def convert_current(self, kind: str):
         v = self.view
-        if v is None or self.worker.busy:
+        if v is None or self.worker.busy or not self._permit(v, pymupdf.PDF_PERM_COPY):
             return
         self.commit_edits()
         doc = v.doc
@@ -1203,7 +1298,7 @@ class App:
 
     def print_current(self):
         v = self.view
-        if v is None or self.worker.busy:
+        if v is None or self.worker.busy or not self._permit(v, pymupdf.PDF_PERM_PRINT):
             return
         self.commit_edits()
         data = v.doc.tobytes(garbage=0, encryption=pymupdf.PDF_ENCRYPT_NONE)
@@ -1302,6 +1397,68 @@ class App:
         self.worker.run(job, done, err, self._on_progress, cancelled)
 
     # Header, footer, watermark, stempel
+
+    def reset_form(self):
+        v = self.view
+        if v is None or not F.count_fields(v.doc):
+            self.set_status("Dokumen ini tidak punya kolom formulir.")
+            return
+        self.commit_edits()
+        if not messagebox.askyesno(core.APP_NAME, "Kosongkan semua isian formulir di dokumen ini?",
+                                   parent=self.root):
+            return
+        with v.document.op("Kosongkan formulir", need=pymupdf.PDF_PERM_FORM):
+            n = F.reset(v.doc)
+        v.changed()
+        self.set_status(f"{n} kolom dikosongkan. Ctrl+Z untuk mengurungkan.")
+
+    def flatten_form(self):
+        v = self.view
+        if v is None or not F.count_fields(v.doc):
+            self.set_status("Dokumen ini tidak punya kolom formulir.")
+            return
+        self.commit_edits()
+        if not messagebox.askyesno(core.APP_NAME, "Ratakan formulir? Isian menjadi bagian halaman dan kolomnya "
+                                                  "hilang, sehingga tidak bisa diisi atau diubah lagi setelah "
+                                                  "disimpan.", parent=self.root):
+            return
+        with v.document.op("Ratakan formulir"):
+            F.flatten(v.doc)
+        v.changed()
+        self.set_status("Formulir diratakan. Ctrl+Z untuk mengurungkan sebelum menyimpan.")
+
+    def auto_links(self):
+        v = self.view
+        if v is None:
+            return
+        self.commit_edits()
+        with v.document.op("Tautan otomatis", need=pymupdf.PDF_PERM_ANNOTATE):
+            n = F.auto_links(v.doc)
+        v.changed()
+        self.set_status(f"{n} alamat web dan surel dijadikan tautan." if n else
+                        "Tidak ada alamat web atau surel baru yang bisa dijadikan tautan.")
+
+    def uncrop(self):
+        v = self.view
+        if v is None:
+            return
+        cropped = [i for i, p in enumerate(v.doc) if E.is_cropped(p)]
+        if not cropped:
+            self.set_status("Tidak ada halaman yang dipotong.")
+            return
+        cur = v.current_page
+        pages = cropped
+        if len(cropped) > 1 and cur in cropped:
+            ans = messagebox.askyesnocancel(core.APP_NAME, f"{len(cropped)} halaman sedang dipotong. Kembalikan "
+                                                           "semuanya?\n\nYa: semua halaman. Tidak: halaman ini saja.",
+                                            parent=self.root)
+            if ans is None:
+                return
+            pages = cropped if ans else [cur]
+        with v.document.op("Batalkan potongan"):
+            n = E.uncrop_pages(v.doc, pages)
+        v.refresh(relayout=True, keep_page=cur)
+        self.set_status(f"{n} halaman kembali ke ukuran asli.")
 
     def open_marks(self, mode: str):
         v = self.view

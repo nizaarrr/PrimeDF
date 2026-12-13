@@ -37,6 +37,17 @@ def to_display_rect(page: pymupdf.Page, page_rect) -> pymupdf.Rect:
     return core.page_rect_to_display(page, pymupdf.Rect(page_rect))
 
 
+PERMISSIONS = (
+    (pymupdf.PDF_PERM_PRINT, "mencetak"), (pymupdf.PDF_PERM_COPY, "menyalin teks dan gambar"),
+    (pymupdf.PDF_PERM_MODIFY, "mengubah isi"), (pymupdf.PDF_PERM_ANNOTATE, "menambah komentar dan stempel"),
+    (pymupdf.PDF_PERM_FORM, "mengisi formulir"), (pymupdf.PDF_PERM_ASSEMBLE, "menyusun halaman"),
+)
+
+
+class Dibatasi(Exception):
+    """Pembuat dokumen tidak mengizinkan tindakan ini."""
+
+
 class Document:
     """PDF yang terbuka untuk dibaca dan disunting, lengkap dengan riwayat urungkan.
 
@@ -51,6 +62,7 @@ class Document:
         self.path = path
         self.doc = doc
         self.password = password
+        self.owner_password: Optional[str] = None
         self.changes = 0
         self.fonts_added = False
         # Riwayat berupa salinan utuh dokumen. Fitur jurnal bawaan PyMuPDF tidak dipakai
@@ -91,13 +103,36 @@ class Document:
         doc = pymupdf.open("pdf", data)
         if doc.needs_pass and self.password:
             doc.authenticate(self.password)
+        if self.owner_password:
+            doc.authenticate(self.owner_password)
         self.doc = doc
         old.close()
 
+    def allowed(self, perm: int) -> bool:
+        if perm == pymupdf.PDF_PERM_FORM:
+            # Izin berkomentar juga mencakup pengisian formulir menurut standar PDF.
+            perm |= pymupdf.PDF_PERM_ANNOTATE
+        return bool(self.doc.permissions & perm)
+
+    def denied(self) -> list[str]:
+        """Tindakan yang dilarang pembuat dokumen (kosong bila tidak ada batasan)."""
+        return [label for bit, label in PERMISSIONS if not self.doc.permissions & bit]
+
+    def unlock(self, owner_password: str) -> bool:
+        """Buka semua izin dengan password pemilik. Hanya berlaku di sesi ini."""
+        if self.doc.authenticate(owner_password) & 4:
+            self.owner_password = owner_password
+            return True
+        return False
+
     @contextmanager
-    def op(self, name: str):
+    def op(self, name: str, need: int = pymupdf.PDF_PERM_MODIFY):
         """Bungkus satu langkah edit agar bisa diurungkan sebagai satu kesatuan.
         Bila langkahnya gagal di tengah jalan, dokumen dikembalikan seperti semula."""
+        if not self.allowed(need):
+            label = dict(PERMISSIONS).get(need, "mengubah isi")
+            raise Dibatasi(f"Pembuat dokumen tidak mengizinkan {label}. Bila Anda memegang password pemiliknya, "
+                           "buka izin lewat tab Lindungi.")
         before = self._snapshot()
         try:
             yield
@@ -149,18 +184,19 @@ class Document:
         self.changes += 1
 
     def save(self, path: Optional[str] = None, *, user_pw: Optional[str] = None,
-             remove_password: bool = False) -> str:
+             remove_password: bool = False, owner_pw: Optional[str] = None,
+             permissions: Optional[int] = None) -> str:
         """Simpan lewat berkas sementara, lalu tukar. Password asli dipertahankan
         kecuali diminta dihapus atau diganti; dua varian itu menghasilkan salinan,
         sehingga dokumen yang terbuka tetap merujuk ke berkas semula."""
         if not (path or self.path):
             raise ValueError("Dokumen belum punya nama berkas.")
-        copy_only = bool(user_pw or remove_password)
+        copy_only = bool(user_pw or owner_pw or remove_password)
         target = os.path.abspath(path or self.path)
         kwargs = dict(garbage=3, deflate=True, clean=True, use_objstms=1)
-        if user_pw:
-            kwargs.update(encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw=user_pw, owner_pw=user_pw,
-                          permissions=-1)
+        if user_pw or owner_pw:
+            kwargs.update(encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw=user_pw or "",
+                          owner_pw=owner_pw or user_pw, permissions=-1 if permissions is None else permissions)
         elif remove_password:
             kwargs.update(encryption=pymupdf.PDF_ENCRYPT_NONE)
         else:
@@ -1280,3 +1316,38 @@ def extract_pages(doc: pymupdf.Document, pnos, out_path: str) -> int:
 def clean_metadata(doc: pymupdf.Document) -> None:
     doc.set_metadata({})
     doc.del_xml_metadata()
+
+
+MIN_CROP = 36  # sisi terkecil hasil potong, dalam poin (sekitar 1,3 cm)
+
+
+def crop_pages(doc: pymupdf.Document, pages: list[int], display_rect) -> int:
+    """Potong halaman ke kotak yang ditarik di tampilan. Kotak yang sama dipakai untuk setiap halaman
+    dan dipangkas ke batas halaman itu. Halaman yang hasilnya terlalu kecil dilewati."""
+    done = 0
+    for pno in pages:
+        page = doc[pno]
+        r = pymupdf.Rect(display_rect) & page.rect
+        if r.is_empty or r.width < MIN_CROP or r.height < MIN_CROP:
+            continue
+        pr = to_page_rect(page, r)
+        # set_cropbox memakai koordinat mediabox, sedangkan koordinat halaman dihitung dari pojok cropbox.
+        tl = page.cropbox.tl
+        page.set_cropbox(pymupdf.Rect(pr.x0 + tl.x, pr.y0 + tl.y, pr.x1 + tl.x, pr.y1 + tl.y) & page.mediabox)
+        done += 1
+    return done
+
+
+def is_cropped(page: pymupdf.Page) -> bool:
+    c, m = page.cropbox, page.mediabox
+    return max(abs(c.x0 - m.x0), abs(c.y0 - m.y0), abs(c.x1 - m.x1), abs(c.y1 - m.y1)) > 0.5
+
+
+def uncrop_pages(doc: pymupdf.Document, pages: list[int]) -> int:
+    done = 0
+    for pno in pages:
+        page = doc[pno]
+        if is_cropped(page):
+            page.set_cropbox(page.mediabox)
+            done += 1
+    return done
