@@ -1490,7 +1490,7 @@ class AboutTab(ttk.Frame):
         super().__init__(master, padding=(18, 14))
         wrap = int(760 * app.scale)
         langs = ", ".join(core.available_ocr_languages()) or "tidak ada"
-        section_title(self, "", f"{core.APP_NAME} versi {core.APP_VERSION}").pack(anchor="w")
+        section_title(self, "", f"{core.APP_NAME} vers. {core.APP_VERSION}").pack(anchor="w")
         blocks = [
             ("Privasi", "Aplikasi ini bekerja sepenuhnya di komputer ini. Tidak ada berkas, teks, atau data lain "
                         "yang dikirim ke internet, dan aplikasi tidak memeriksa pembaruan secara otomatis."),

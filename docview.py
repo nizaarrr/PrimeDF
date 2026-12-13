@@ -13,6 +13,7 @@ from tkinter import filedialog, ttk
 import pymupdf
 
 import editing as E
+import stamps
 from editmode import ContentEditor
 from panels import BRAND, BRAND_DEEP, DANGER, EDGE, INK, PAPER, SUNKEN, SURFACE, UI_FONT, tab_moves_focus
 
@@ -40,11 +41,12 @@ TOOL_HINTS = {
     "panah": "Tarik untuk menggambar panah.",
     "pena": "Tarik untuk menulis atau menggambar bebas.",
     "catatan": "Klik di halaman untuk menempel catatan.",
+    "stempel": "Klik di halaman untuk menempel stempel, atau tarik kotak untuk mengatur ukurannya.",
 }
 
 MARKUP_TOOL = {"stabilo": "highlight", "garis_bawah": "underline", "coret": "strikeout"}
 TOOL_HINTS_NAMES = {"stabilo": "Stabilo", "garis_bawah": "Garis bawah", "coret": "Coret"}
-DRAG_RECT_TOOLS = {"tutup_putih", "kotak", "elips", "gambar", "hapus_area"}
+DRAG_RECT_TOOLS = {"tutup_putih", "kotak", "elips", "gambar", "hapus_area", "stempel"}
 
 
 def wheel_steps(e) -> int:
@@ -625,6 +627,19 @@ class DocView(ttk.Frame):
                     with self.document.op("Sisipkan gambar"):
                         E.add_image(self.doc[pno], target, path)
                     self.changed()
+            elif tool == "stempel" and self.app.stamp_item:
+                item = self.app.stamp_item
+                png, w, h = stamps.render(item)
+                if big_enough:
+                    # Ukuran mengikuti kotak yang ditarik, tetapi perbandingan sisi stempel tetap.
+                    k = min(rect.width / w, rect.height / h)
+                    target = stamps.default_rect(pymupdf.Point((rect.x0 + rect.x1) / 2, (rect.y0 + rect.y1) / 2),
+                                                 w * k, h * k)
+                else:
+                    target = stamps.default_rect(start, w, h)
+                with self.document.op("Stempel"):
+                    stamps.place(self.doc[pno], target, png, stamps.name_of(item))
+                self.changed()
             elif tool == "tutup_putih" and big_enough:
                 with self.document.op("Tutup putih"):
                     E.whiteout(self.doc[pno], rect)

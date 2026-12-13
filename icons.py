@@ -48,6 +48,36 @@ def icon(name: str, px: int = 20, color: str = INK):
     return _load(name, _size_for(px), color)
 
 
+def icon_bar(name: str, px: int, bar: Optional[str]):
+    """Ikon dengan balok warna di bawahnya, seperti tombol warna huruf dan stabilo di Word."""
+    size = _size_for(px)
+    key = (name, size, "bar", bar)
+    if key in _cache:
+        return _cache[key]
+    path = os.path.join(core.app_dir(), "icons", f"{name}_{size}.png")
+    try:
+        alpha = Image.open(path).getchannel("A")
+    except (OSError, ValueError):
+        return None
+    img = Image.new("RGBA", alpha.size, INK)
+    img.putalpha(alpha)
+    h = max(3, size // 6)
+    if bar:
+        block = Image.new("RGBA", (size - 2, h), bar)
+        img.paste(block, (1, size - h))
+    else:
+        # Tanpa warna: kotak bergaris tepi tipis.
+        frame = Image.new("RGBA", (size - 2, h), (0, 0, 0, 0))
+        for x in range(size - 2):
+            frame.putpixel((x, 0), (126, 138, 126, 255))
+            frame.putpixel((x, h - 1), (126, 138, 126, 255))
+        img.paste(frame, (1, size - h))
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    _cache[key] = tk.PhotoImage(data=base64.b64encode(buf.getvalue()))
+    return _cache[key]
+
+
 def ttk_image(name: str, px: int = 20):
     """Nilai opsi image untuk widget ttk: warna tinta, dan abu-abu saat nonaktif."""
     normal = icon(name, px)

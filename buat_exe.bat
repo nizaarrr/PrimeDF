@@ -29,6 +29,7 @@ echo [2/2] Membuat aplikasi. Proses ini bisa memakan waktu beberapa menit ...
     --collect-data docx ^
     --collect-submodules pdf2docx ^
     --hidden-import openpyxl ^
+    --collect-submodules comtypes ^
     app.py
 if errorlevel 1 goto :gagal
 

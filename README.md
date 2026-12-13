@@ -1,4 +1,4 @@
-# PrimeDF
+# PrimeDF vers. 0.2.0
 
 PrimeDF adalah aplikasi untuk membaca dan menyunting PDF di Windows. Semua proses berjalan di komputer Anda. Aplikasi ini tidak mengirim berkas, teks, atau data apa pun ke internet, dan tidak memeriksa pembaruan secara otomatis. Internet hanya diperlukan satu kali, yaitu saat pemasangan awal untuk mengunduh pustaka pendukung.
 
@@ -34,17 +34,19 @@ Karena `PrimeDF.exe` tidak memiliki tanda tangan digital, Windows SmartScreen mu
 
 ## Cara memakai
 
-**Membaca.** Buka PDF lewat tombol "Buka" di tab Berkas atau Ctrl+O. Gulir dengan roda mouse, perbesar dengan Ctrl+roda mouse atau Ctrl+tanda tambah, dan kembalikan ke lebar halaman dengan Ctrl+0. Ketik nomor halaman di bilah status untuk melompat. Ctrl+F membuka kotak pencarian; Enter menuju hasil berikutnya, Shift+Enter hasil sebelumnya.
+**Membaca.** Buka PDF lewat tombol "Buka" di tab Berkas atau Ctrl+O. Gulir dengan roda mouse. Zoom diatur di pojok kanan bawah: tombol perkecil dan perbesar, serta kotak persentase yang bisa dipilih (50% sampai 400%, Lebar halaman, Satu halaman) atau diketik langsung, misalnya 130 lalu Enter. Ctrl+roda mouse, Ctrl+tanda tambah, dan Ctrl+tanda kurang juga mengubah zoom, dan Ctrl+0 kembali ke lebar halaman. Ketik nomor halaman di bilah status untuk melompat. Ctrl+F membuka kotak pencarian; Enter menuju hasil berikutnya, Shift+Enter hasil sebelumnya.
 
 **Memilih dan menyalin teks.** Dengan alat "Pilih teks", tarik dari awal sampai akhir teks yang diinginkan, lalu tekan Ctrl+C. Klik kanan pada teks terpilih untuk memberi stabilo, garis bawah, atau coretan.
 
 **Menambah teks.** Pilih "Teks" di kelompok Tambah pada tab Edit, klik posisi di halaman, lalu ketik isinya. Warna dan ukuran huruf mengikuti pengaturan di kelompok Gaya. Kotak teks yang sudah dibuat bisa dipindah, diubah isinya (klik ganda), atau dihapus dengan alat "Pilih" di kelompok Anotasi.
 
-**Menyunting teks dan gambar yang sudah ada.** Pilih "Edit teks & gambar" di tab Edit (juga tersedia di tab Beranda sebagai "Edit"). Setiap blok teks dan gambar di halaman diberi garis bantu putus-putus. Klik sebuah blok teks untuk membuka kotak penyuntingan tepat di atas teks tersebut, lalu ketik perubahan seperti menyunting dokumen biasa. Tekan Ctrl+Enter atau klik di luar kotak untuk menerapkan, Esc untuk membatalkan. Untuk memindahkan paragraf, tarik bloknya ke posisi baru. Klik kanan pada blok teks untuk pilihan "Hapus blok teks".
+**Menyunting teks dan gambar yang sudah ada.** Pilih "Edit teks & gambar" di tab Edit (juga tersedia di tab Beranda sebagai "Edit"). Setiap blok teks dan gambar di halaman diberi garis bantu putus-putus. Klik sebuah blok teks untuk membuka kotak penyuntingan tepat di atas teks tersebut, lalu ketik perubahan seperti menyunting dokumen biasa. Tekan Ctrl+Enter atau klik di luar kotak untuk menerapkan, Esc untuk membatalkan.
+
+Selama kotak penyuntingan terbuka, tab **Format teks** muncul di pita, seperti di Word. Isinya: jenis huruf, ukuran huruf, tombol perbesar dan perkecil huruf, ubah huruf besar-kecil, hapus format, tebal, miring, garis bawah, coret, subskrip, superskrip, warna huruf, stabilo, rata kiri, rata tengah, rata kanan, rata kanan-kiri, dan spasi baris. Format berlaku untuk teks yang dipilih. Bila tidak ada yang dipilih dan kursor berada di tengah kata, format berlaku untuk kata itu; bila kursor berada di spasi, format berlaku untuk huruf yang diketik berikutnya. Perataan berlaku per paragraf, sedangkan spasi baris berlaku untuk seluruh blok. Tab ini hilang lagi setelah suntingan diterapkan atau dibatalkan. Untuk memindahkan paragraf, tarik bloknya ke posisi baru. Klik kanan pada blok teks untuk pilihan "Hapus blok teks".
 
 Gambar di dalam PDF dapat diklik untuk dipilih. Tarik gambar untuk memindahkannya, tarik salah satu sudutnya untuk mengubah ukuran (perbandingan sisi tetap terjaga), dan tekan Delete untuk menghapusnya. Klik kanan pada gambar untuk mengganti gambar dengan berkas lain atau menyimpannya ke komputer. Penghapusan dan perubahan gambar hanya berlaku pada halaman tersebut, sehingga logo yang sama di halaman lain tetap utuh. Semua perubahan bisa dibatalkan dengan Ctrl+Z.
 
-Huruf hasil suntingan diambil dari huruf asli yang tertanam di PDF bila tertanam lengkap. Bila hanya tertanam sebagian, aplikasi mencari huruf dengan nama yang sama di folder Fonts Windows, dan bila tidak ada, memakai huruf standar PDF yang paling mirip (Helvetica, Times, atau Courier). Nama huruf yang dipakai ditampilkan di bilah status. Teks yang berdampingan, misalnya dua kolom tanda tangan, dikenali sebagai blok terpisah walaupun di dalam berkas tersimpan sebagai satu kelompok. Dalam satu blok, setiap baris mempertahankan warna dan ketebalannya sendiri (misalnya surel biru di atas nama hitam), dan garis bawah serta tautan surel ikut terjaga dan ikut berpindah bila bloknya digeser. Penyuntingan bekerja per blok atau paragraf, bukan per huruf, sehingga perubahan gaya di tengah kalimat (misalnya satu kata tebal) akan mengikuti gaya blok tersebut.
+Huruf hasil suntingan diambil dari huruf asli yang tertanam di PDF bila tertanam lengkap. Bila hanya tertanam sebagian, aplikasi mencari huruf dengan nama yang sama di folder Fonts Windows, dan bila tidak ada, memakai huruf standar PDF yang paling mirip (Helvetica, Times, atau Courier). Nama huruf yang dipakai ditampilkan di bilah status. Teks yang berdampingan, misalnya dua kolom tanda tangan, dikenali sebagai blok terpisah walaupun di dalam berkas tersimpan sebagai satu kelompok. Dalam satu blok, setiap baris mempertahankan warna dan ketebalannya sendiri (misalnya surel biru di atas nama hitam), dan garis bawah serta tautan surel ikut terjaga dan ikut berpindah bila bloknya digeser. Format di dalam kalimat, misalnya satu kata tebal atau berwarna, dibaca dari dokumen asli dan dipertahankan saat teks disunting.
 
 **Menghapus isi suatu area.** "Hapus isi area" menghapus semua isi di dalam kotak yang ditarik, termasuk teks, bagian gambar, garis, dan bentuk vektor seperti tabel atau stempel yang tidak bisa dipilih sebagai gambar. Baris di atas dan di bawah kotak tidak ikut terpotong.
 
@@ -70,6 +72,14 @@ Huruf hasil suntingan diambil dari huruf asli yang tertanam di PDF bila tertanam
 
 Halaman hasil scan tidak berisi teks, jadi untuk Word dan Excel jalankan "OCR" dulu. Konversi pertama dalam satu sesi butuh beberapa detik lebih lama karena pustaka konversi baru dimuat saat itu.
 
+**Mencetak.** Klik "Cetak" di tab Berkas, ikon printer di bagian atas, atau tekan Ctrl+P. Dialog cetak Windows muncul untuk memilih printer, jumlah salinan, dan halaman. Halaman yang lebih besar dari kertas diperkecil agar muat, halaman mendatar diputar otomatis, dan halaman kecil tidak diperbesar. Stabilo, stempel, kotak teks, dan perubahan yang belum disimpan ikut tercetak. Bila printer menolak, aplikasi menawarkan membuka salinan dokumen di Microsoft Edge untuk dicetak dari sana.
+
+**Membuat PDF dari berkas lain.** Klik "Buat PDF" di tab Berkas (atau di layar awal), tambahkan foto, hasil scan, dokumen Word, Excel, PowerPoint, atau PDF, atur urutannya, lalu klik "Buat PDF…". Semua berkas digabung menjadi satu PDF baru yang langsung dibuka. Gambar ditaruh di kertas A4, F4 (folio), atau ukuran aslinya, dan foto dari ponsel diputar otomatis sesuai orientasinya. "Tempel gambar" mengambil gambar atau tangkapan layar yang sedang ada di clipboard. Dokumen Office diubah memakai Microsoft Office yang terpasang, atau LibreOffice bila Office tidak ada; dokumen yang sedang Anda buka di Office tidak ikut tertutup.
+
+**Header, footer, nomor halaman, Bates, dan watermark.** Tombolnya ada di tab Halaman, kelompok Tanda halaman. Isi kotak kiri, tengah, atau kanan di bagian atas dan bawah, lalu sisipkan kode yang diganti otomatis di setiap halaman: `{halaman}`, `{jumlah}`, `{tanggal}`, `{berkas}`, dan `{bates}`. Nomor Bates terdiri dari awalan, nomor awal, dan jumlah digit, misalnya `KPP-000001`. Watermark bisa berupa teks atau gambar, dengan kepekatan, sudut, dan pilihan di atas atau di belakang isi halaman. Pratinjau di sisi kanan menunjukkan hasilnya sebelum diterapkan. Halaman yang diputar tetap mendapat header dan footer yang tegak. Semua tanda yang dipasang PrimeDF bisa dihapus lagi lewat tombol "Hapus yang sudah ada", termasuk setelah dokumen disimpan atau diredaksi.
+
+**Stempel.** Klik "Stempel" di tab Ulas, pilih stempel, lalu klik di halaman, atau tarik kotak untuk mengatur ukurannya. Tersedia DISETUJUI, DITOLAK, TELAH DIPERIKSA, DITERIMA (dengan tanggal hari itu), RAHASIA, SEGERA, SALINAN, DRAF, dan ARSIP. "Buat stempel teks…" membuat stempel sendiri dengan pilihan warna dan tanggal. "Tambah stempel dari gambar…" memakai gambar seperti scan cap kantor; latar putih hasil scan bisa dibuat transparan. Stempel buatan sendiri disimpan di komputer ini dan tersedia untuk dokumen berikutnya. Stempel yang sudah ditempel bisa dipindah atau dihapus dengan alat "Pilih" di tab Edit.
+
 **Kompres dan OCR.** Di tab Alat, "Kompres" menyimpan versi yang lebih kecil sebagai berkas baru. "OCR" membaca halaman hasil scan sehingga isinya bisa dicari, disalin, dan diberi stabilo; simpan dokumen untuk menerapkan hasilnya. Untuk banyak berkas sekaligus, gunakan tombol di kelompok "Banyak berkas".
 
 ## Pintasan papan ketik
@@ -80,6 +90,7 @@ Halaman hasil scan tidak berisi teks, jadi untuk Word dan Excel jalankan "OCR" d
 | Ctrl+S | Simpan |
 | Ctrl+Shift+S | Simpan sebagai |
 | Ctrl+W | Tutup dokumen |
+| Ctrl+P | Cetak |
 | Ctrl+Z / Ctrl+Y | Urungkan / ulangi |
 | Ctrl+F | Cari teks |
 | Ctrl+C | Salin teks terpilih |
@@ -87,12 +98,15 @@ Halaman hasil scan tidak berisi teks, jadi untuk Word dan Excel jalankan "OCR" d
 | Page Up / Page Down / Home / End | Pindah halaman |
 | Delete | Hapus objek atau gambar terpilih |
 | Ctrl+Enter | Terapkan suntingan teks |
+| Ctrl+B / Ctrl+I / Ctrl+U | Tebal / miring / garis bawah (saat menyunting teks) |
+| Ctrl+L / Ctrl+E / Ctrl+R / Ctrl+J | Rata kiri / tengah / kanan / kanan-kiri (saat menyunting teks) |
+| Ctrl+] / Ctrl+[ | Perbesar / perkecil huruf (saat menyunting teks) |
 | Ctrl+Tab | Pindah antartab dokumen |
 | Esc | Batalkan suntingan teks, pilihan, pencarian, atau dialog |
 
 ## Batasan
 
-PrimeDF belum mendukung pengisian formulir PDF interaktif dan pencetakan langsung. Untuk mencetak, buka berkas di Microsoft Edge.
+PrimeDF belum mendukung pengisian formulir PDF interaktif.
 
 ## Menambah bahasa OCR
 
@@ -106,6 +120,12 @@ Paket ini tidak menyertakan ikon aplikasi (ikon di menu pita sudah tersedia di f
 
 Catatan galat disimpan di `%LOCALAPPDATA%\PrimeDF\galat.log`, dan daftar berkas terbaru di `%LOCALAPPDATA%\PrimeDF\terbaru.json`. Keduanya hanya berisi pesan teknis dan lokasi berkas, bukan isi dokumen Anda.
 
+## Versi dan pembaruan
+
+Nomor versi ditulis dalam tiga angka, X.Y.Z, dan tercantum di nama berkas zip (misalnya `PrimeDF vers. 0.1.0.zip`) serta di tab Berkas, tombol Tentang. Angka terakhir (Z) naik untuk perbaikan kecil dan penyesuaian tampilan. Angka tengah (Y) naik untuk fitur baru, dan angka terakhir kembali ke 0. Angka pertama (X) naik untuk perubahan besar yang mengubah cara kerja aplikasi. Penomoran dimulai dari 0.0.0.
+
+Untuk memperbarui, salin isi zip yang baru ke folder PrimeDF yang lama dan biarkan folder `.venv` di sana. Bila `requirements.txt` berubah, jalankan `setup.bat` sekali lagi. Bila Anda memakai versi .exe, jalankan juga `buat_exe.bat`.
+
 ## Isi folder
 
-`app.py` adalah jendela utama dengan menu pita, dan `tabbar.py` berisi baris tab dokumen. `docview.py` berisi penampil halaman, dan `editmode.py` berisi mode edit teks dan gambar langsung. `icons.py` memuat ikon dari folder `icons` dan menampilkan tooltip. `convert.py` berisi konversi ke Word, Excel, dan gambar, dan `convertui.py` berisi jendela pilihannya. `editing.py` berisi operasi penyuntingan, `core.py` berisi pemrosesan kompres, OCR, dan redaksi, dan `panels.py` berisi tema serta jendela alat. Tidak ada satu pun berkas yang membuka koneksi jaringan. `tessdata` berisi data bahasa OCR. Folder `tests` berisi uji otomatis yang bisa dijalankan dengan `.venv\Scripts\python.exe tests\test_core.py` dan `.venv\Scripts\python.exe tests\test_editing.py`, serta `.venv\Scripts\python.exe tests\test_convert.py`. `THIRD_PARTY.txt` berisi keterangan lisensi komponen pihak ketiga.
+`app.py` adalah jendela utama dengan menu pita, dan `tabbar.py` berisi baris tab dokumen. `docview.py` berisi penampil halaman, `editmode.py` berisi mode edit teks dan gambar langsung, `richtext.py` berisi kotak penyunting teks berformat, dan `formatbar.py` berisi tab Format teks. `icons.py` memuat ikon dari folder `icons` dan menampilkan tooltip. `printing.py` berisi pencetakan langsung, `create.py` dan `createui.py` pembuatan PDF dari berkas lain, `pagemarks.py` dan `pagemarksui.py` header, footer, Bates, dan watermark, serta `stamps.py` stempel. `convert.py` berisi konversi ke Word, Excel, dan gambar, dan `convertui.py` berisi jendela pilihannya. `editing.py` berisi operasi penyuntingan, `core.py` berisi pemrosesan kompres, OCR, dan redaksi, dan `panels.py` berisi tema serta jendela alat. Tidak ada satu pun berkas yang membuka koneksi jaringan. `tessdata` berisi data bahasa OCR. Folder `tests` berisi uji otomatis yang bisa dijalankan dengan `.venv\Scripts\python.exe tests\test_core.py` dan `.venv\Scripts\python.exe tests\test_editing.py`, serta `.venv\Scripts\python.exe tests\test_convert.py`. `THIRD_PARTY.txt` berisi keterangan lisensi komponen pihak ketiga.

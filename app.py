@@ -22,7 +22,12 @@ import pymupdf
 import core
 import editing as E
 from docview import TOOL_HINTS, DocView, wheel_steps
+import printing
+import stamps
 from convertui import ConvertDialog, open_external
+from createui import CreatePdfDialog
+from pagemarksui import PageMarksDialog
+from formatbar import FormatBar
 from icons import Tooltip, ttk_image
 from tabbar import DocTabBar
 from panels import (BRAND, BRAND_DEEP, BRAND_HOVER, BRAND_PRESS, BRAND_TINT, EDGE, INK, IS_WIN, MUTED,
@@ -30,6 +35,8 @@ from panels import (BRAND, BRAND_DEEP, BRAND_HOVER, BRAND_PRESS, BRAND_TINT, EDG
                     Styler, ToolWindow, Worker, ask_password, log_dir, log_error, open_in_explorer,
                     same_file, section_title, show_error)
 
+ZOOM_CHOICES = ["50%", "75%", "100%", "125%", "150%", "200%", "300%", "400%",
+                "Lebar halaman", "Satu halaman"]
 PDF_TYPES = [("Berkas PDF", "*.pdf"), ("Semua berkas", "*.*")]
 RECENT_FILE = "terbaru.json"
 MAX_RECENT = 10
@@ -175,6 +182,7 @@ class App:
         self.worker = Worker(self.root)
         self.tool = tk.StringVar(value="teks")
         self.color = tk.StringVar(value="#C0392B")
+        self.stamp_item: Optional[dict] = None
         self.font_size = tk.IntVar(value=12)
         self.stroke = tk.DoubleVar(value=1.5)
         self.recent = load_recent()
@@ -234,6 +242,10 @@ class App:
                      darkcolor=SURFACE, arrowcolor=INK, padding=(10, 5))
         st.map("Rib.TMenubutton", background=[("active", BRAND_TINT)],
                bordercolor=[("focus", BRAND_DEEP), ("active", BRAND_DEEP)])
+        st.configure("RibArrow.TMenubutton", background=SURFACE, bordercolor=SURFACE, lightcolor=SURFACE,
+                     darkcolor=SURFACE, arrowcolor=INK, padding=(0, 5), arrowsize=8)
+        st.map("RibArrow.TMenubutton", background=[("active", BRAND_TINT)],
+               bordercolor=[("focus", BRAND_DEEP), ("active", BRAND_DEEP)])
         # Tab bawaan Notebook disembunyikan; tab dokumen digambar oleh DocTabBar.
         st.configure("Docs.TNotebook", background=PAPER, borderwidth=0, tabmargins=(0, 0, 0, 0))
         st.layout("Docs.TNotebook.Tab", [])
@@ -262,6 +274,10 @@ class App:
                darkcolor=[("focus", INK), ("pressed", BRAND_PRESS), ("active", BRAND_HOVER)])
         st.configure("Recent.TButton", anchor="w", width=0, padding=(12, 5))
         st.configure("Status.TFrame", background=SUNKEN)
+        st.configure("StatusIcon.TButton", background=SUNKEN, bordercolor=SUNKEN, lightcolor=SUNKEN,
+                     darkcolor=SUNKEN, padding=(4, 1), width=0)
+        st.map("StatusIcon.TButton", background=[("disabled", SUNKEN), ("pressed", "#DCEBCF"), ("active", BRAND_TINT)],
+               bordercolor=[("focus", BRAND_DEEP), ("active", BRAND_DEEP)])
         st.configure("Status.TLabel", background=SUNKEN, foreground=INK)
 
     def _build_header(self):
@@ -270,7 +286,8 @@ class App:
         header.pack(fill="x")
         tk.Label(header, text=core.APP_NAME, background=BRAND, foreground=INK,
                  font=(UI_FONT, 13, "bold")).pack(side="left", padx=(14, 14), pady=int(5 * s))
-        quick = (("save", "Simpan (Ctrl+S)", self.save), ("undo", "Urungkan (Ctrl+Z)", self.undo),
+        quick = (("save", "Simpan (Ctrl+S)", self.save), ("print", "Cetak (Ctrl+P)", self.print_current),
+                 ("undo", "Urungkan (Ctrl+Z)", self.undo),
                  ("redo", "Ulangi (Ctrl+Y)", self.redo))
         btns = []
         for name, tip, cmd in quick:
@@ -278,7 +295,7 @@ class App:
             b.pack(side="left", padx=(0, 2))
             Tooltip(b, tip)
             btns.append(b)
-        self.q_save, self.q_undo, self.q_redo = btns
+        self.q_save, self.q_print, self.q_undo, self.q_redo = btns
         tk.Label(header, text="Berkas diproses di komputer ini dan tidak dikirim ke internet.",
                  background=BRAND, foreground=INK, font=(UI_FONT, 9)).pack(side="right", padx=14)
         tk.Frame(self.root, background=BRAND_DEEP, height=2).pack(fill="x")
@@ -348,8 +365,11 @@ class App:
         t = tab("Berkas")
         g = self._group(t, "Dokumen")
         self._btn(g, "Buka", self.open_dialog, needs_doc=False, icon="open", tip="Buka PDF (Ctrl+O)")
+        self._btn(g, "Buat PDF", self.create_pdf, needs_doc=False, icon="create_pdf",
+                  tip="Buat PDF dari gambar, Word, Excel, PowerPoint, atau PDF lain")
         self._btn(g, "Simpan", self.save, icon="save", tip="Simpan (Ctrl+S)")
         self._btn(g, "Simpan sebagai", self.save_as, icon="save_as", tip="Simpan sebagai (Ctrl+Shift+S)")
+        self._btn(g, "Cetak", self.print_current, icon="print", tip="Cetak ke printer (Ctrl+P)")
         self._btn(g, "Tutup", self.close_current, icon="close_doc", tip="Tutup dokumen (Ctrl+W)")
         g = self._group(t, "Riwayat")
         self.recent_btn = ttk.Menubutton(g, text="Berkas terbaru", style="Rib.TMenubutton")
@@ -371,10 +391,6 @@ class App:
         self._tool(g, "Pilih teks", "teks", icon="select_text")
         self._tool(g, "Edit", "edit", icon="edit_content", tip="Edit teks dan gambar langsung di halaman")
         g = self._group(t, "Tampilan")
-        self._btn(g, "Perkecil", lambda: self._view_do(lambda v: v.zoom_by(1 / 1.2)), icon="zoom_out", only=True,
-                  tip="Perkecil (Ctrl+tanda kurang)")
-        self._btn(g, "Perbesar", lambda: self._view_do(lambda v: v.zoom_by(1.2)), icon="zoom_in", only=True,
-                  tip="Perbesar (Ctrl+tanda tambah)")
         self._btn(g, "Lebar halaman", lambda: self._view_do(lambda v: v.fit("width")), icon="fit_width",
                   only=True, tip="Sesuaikan dengan lebar halaman (Ctrl+0)")
         self._btn(g, "Satu halaman", lambda: self._view_do(lambda v: v.fit("page")), icon="fit_page",
@@ -417,6 +433,18 @@ class App:
         self._tool(g, "Coret", "coret", icon="strike", only=True)
         g = self._group(t, "Komentar")
         self._tool(g, "Catatan", "catatan", icon="note", tip="Tempel catatan di halaman")
+        g = self._group(t, "Stempel")
+        self.stamp_btn = ttk.Menubutton(g, text="Stempel", style="Rib.TMenubutton")
+        img = ttk_image("stamp", 24 * self.scale)
+        if img:
+            self.stamp_btn.configure(image=img, compound="top")
+        self.stamp_menu = tk.Menu(self.stamp_btn, tearoff=0, background=SURFACE, foreground=INK,
+                                  activebackground=BRAND, activeforeground=INK, font=(UI_FONT, 10),
+                                  postcommand=self._fill_stamp_menu)
+        self.stamp_btn.configure(menu=self.stamp_menu)
+        self.stamp_btn.pack(side="left", padx=1, fill="y")
+        self.doc_widgets.append(self.stamp_btn)
+        Tooltip(self.stamp_btn, "Pilih stempel, lalu klik di halaman")
         g = self._group(t, "Gambar bentuk")
         for text, val, ic in (("Kotak", "kotak", "rect"), ("Elips", "elips", "ellipse"), ("Garis", "garis", "line"),
                               ("Panah", "panah", "arrow"), ("Pena bebas", "pena", "pen")):
@@ -436,6 +464,14 @@ class App:
         self._btn(g, "Dari PDF lain", lambda: self.page_op("insert_pdf"), icon="insert_pdf",
                   tip="Sisipkan halaman dari PDF lain")
         self._btn(g, "Halaman kosong", lambda: self.page_op("blank"), icon="blank")
+        g = self._group(t, "Tanda halaman")
+        self._btn(g, "Header & footer", lambda: self.open_marks("hf"), icon="header_footer")
+        self._btn(g, "Nomor halaman", lambda: self.open_marks("number"), icon="page_number",
+                  tip="Nomor halaman, misalnya Halaman 1 dari 5")
+        self._btn(g, "Bates", lambda: self.open_marks("bates"), icon="bates",
+                  tip="Nomor Bates berurutan, misalnya KPP-000001")
+        self._btn(g, "Watermark", lambda: self.open_marks("wm"), icon="watermark",
+                  tip="Teks atau gambar samar di setiap halaman, misalnya RAHASIA")
         g = self._group(t, "Ambil halaman")
         self._btn(g, "Ekstrak", self.extract_pages, icon="extract", tip="Simpan sebagian halaman sebagai PDF baru")
         self._btn(g, "Pisahkan", self.split_document, icon="split", tip="Pecah dokumen menjadi beberapa PDF")
@@ -468,6 +504,11 @@ class App:
         self._btn(g, "Kompres banyak", lambda: self.open_tool("kompres"), needs_doc=False, icon="compress_many")
         self._btn(g, "OCR banyak", lambda: self.open_tool("ocr"), needs_doc=False, icon="ocr_many")
 
+        # Tab konteks: hanya tampil selama kotak edit teks terbuka.
+        self.format_tab = tab("Format teks")
+        self.format_bar = FormatBar(self, self.format_tab)
+        rb.hide(self.format_tab)
+
         rb.select(1)
         tk.Frame(self.root, background=EDGE, height=1).pack(fill="x")
 
@@ -478,7 +519,11 @@ class App:
         ttk.Label(f, style="Muted.TLabel",
                   text="Baca, cari, tandai, dan sunting PDF tanpa koneksi internet. "
                        "Pilih berkas, atau buka dari daftar berkas terbaru.").pack(anchor="w", pady=(4, 12))
-        ttk.Button(f, text="Buka PDF… (Ctrl+O)", style="Accent.TButton", command=self.open_dialog).pack(anchor="w")
+        first = ttk.Frame(f)
+        first.pack(anchor="w")
+        ttk.Button(first, text="Buka PDF… (Ctrl+O)", style="Accent.TButton", command=self.open_dialog).pack(side="left")
+        ttk.Button(first, text="Buat PDF dari gambar atau dokumen Office…", command=self.create_pdf).pack(
+            side="left", padx=8)
         ttk.Label(f, text="Berkas terbaru", style="Section.TLabel").pack(anchor="w", pady=(24, 6))
         self.recent_box = ttk.Frame(f)
         self.recent_box.pack(anchor="w", fill="x")
@@ -521,8 +566,22 @@ class App:
         self.page_entry.bind("<Return>", self._goto_entered)
         self.page_total = ttk.Label(right, text="", style="Status.TLabel")
         self.page_total.pack(side="left", padx=(0, 14))
-        self.zoom_lbl = ttk.Label(right, text="", style="Status.TLabel", width=7)
-        self.zoom_lbl.pack(side="left")
+        # Zoom di pojok kanan bawah seperti Nitro: perkecil, persentase (pilih atau ketik), perbesar.
+        zout = ttk.Button(right, image=ttk_image("zoom_out", 16 * self.scale), style="StatusIcon.TButton",
+                          command=lambda: self._view_do(lambda v: v.zoom_by(1 / 1.2)))
+        zout.pack(side="left")
+        Tooltip(zout, "Perkecil (Ctrl+tanda kurang)")
+        self.zoom_var = tk.StringVar(value="")
+        self.zoom_box = ttk.Combobox(right, textvariable=self.zoom_var, width=19, values=ZOOM_CHOICES)
+        self.zoom_box.pack(side="left", padx=2)
+        self.zoom_box.bind("<<ComboboxSelected>>", lambda e: self._zoom_entered())
+        self.zoom_box.bind("<Return>", lambda e: (self._zoom_entered(), "break")[1])
+        Tooltip(self.zoom_box, "Pilih atau ketik persentase zoom, lalu Enter")
+        zin = ttk.Button(right, image=ttk_image("zoom_in", 16 * self.scale), style="StatusIcon.TButton",
+                         command=lambda: self._view_do(lambda v: v.zoom_by(1.2)))
+        zin.pack(side="left")
+        Tooltip(zin, "Perbesar (Ctrl+tanda tambah)")
+        self.doc_widgets += [zout, self.zoom_box, zin]
         self.doc_widgets.append(self.page_entry)
 
     def _bind_keys(self):
@@ -539,6 +598,7 @@ class App:
         r.bind_all("<Control-s>", lambda e: (self.save(), "break")[1])
         r.bind_all("<Control-S>", lambda e: (self.save_as(), "break")[1])
         r.bind_all("<Control-w>", lambda e: (self.close_current(), "break")[1])
+        r.bind_all("<Control-p>", lambda e: (self.print_current(), "break")[1])
         r.bind_all("<Control-z>", guarded(self.undo))
         r.bind_all("<Control-y>", guarded(self.redo))
         r.bind_all("<Control-Z>", guarded(self.redo))
@@ -615,6 +675,7 @@ class App:
         if self.worker.busy:
             return
         self.q_save.state(["!disabled"] if has else ["disabled"])
+        self.q_print.state(["!disabled"] if has else ["disabled"])
         self.q_undo.state(["!disabled"] if has and v.document.can_undo() else ["disabled"])
         self.q_redo.state(["!disabled"] if has and v.document.can_redo() else ["disabled"])
         if has:
@@ -633,7 +694,9 @@ class App:
         if self.root.focus_get() is not self.page_entry:
             self.page_var.set(str(view.current_page + 1))
         self.page_total.configure(text=f"dari {n}")
-        self.zoom_lbl.configure(text=f"{view.zoom_percent}%")
+        if self.root.focus_get() is not self.zoom_box:
+            mode = {"width": "Lebar halaman", "page": "Satu halaman"}.get(view.fit_mode)
+            self.zoom_var.set(f"{view.zoom_percent}%" + (f" ({mode.lower()})" if mode else ""))
         self._set_tab_title(view)
         self._update_state()
 
@@ -669,6 +732,26 @@ class App:
         """Terapkan kotak edit teks yang masih terbuka sebelum menyimpan, menutup, atau mengurungkan."""
         for v in self.views:
             v.content.commit()
+
+    def _zoom_entered(self):
+        v = self.view
+        if v is None:
+            return
+        text = self.zoom_var.get().strip().lower()
+        if text.startswith("lebar"):
+            v.fit("width")
+        elif text.startswith("satu"):
+            v.fit("page")
+        else:
+            try:
+                pct = float(text.split("%")[0].split("(")[0].strip().replace(",", "."))
+            except ValueError:
+                self.set_status("Ketik persentase zoom, misalnya 125.")
+                self.on_view_changed(v)
+                return
+            v.set_zoom(max(10.0, min(pct, 400.0)) / 100 * 96 / 72 * self.scale)
+        v.canvas.focus_set()
+        self.on_view_changed(v)
 
     def _goto_entered(self, _e=None):
         v = self.view
@@ -1115,6 +1198,165 @@ class App:
             self.set_status("Konversi dibatalkan.")
 
         self.worker.run(job, done, err, self._on_progress, cancelled)
+
+    # Cetak
+
+    def print_current(self):
+        v = self.view
+        if v is None or self.worker.busy:
+            return
+        self.commit_edits()
+        data = v.doc.tobytes(garbage=0, encryption=pymupdf.PDF_ENCRYPT_NONE)
+        title = v.document.title
+        if not printing.available():
+            messagebox.showinfo(core.APP_NAME, "Cetak langsung hanya tersedia di Windows.", parent=self.root)
+            return
+        try:
+            choice = printing.choose_printer(int(self.root.wm_frame(), 16), v.doc.page_count, v.current_page)
+        except Exception as ex:  # noqa: BLE001
+            self._print_fallback(data, title, ex)
+            return
+        if not choice:
+            return
+        pages = choice["pages"]
+        self._busy(True, "Mengirim ke printer…")
+
+        def job(progress, cancel):
+            return printing.print_pages(data, choice["hdc"], pages, title, progress, cancel)
+
+        def done(n):
+            self._busy(False)
+            self.set_status(f"{n} halaman dikirim ke printer.")
+
+        def err(e):
+            self._busy(False)
+            self._print_fallback(data, title, e[0] if isinstance(e, tuple) else e)
+
+        def cancelled(_):
+            self._busy(False)
+            self.set_status("Pencetakan dibatalkan.")
+
+        self.worker.run(job, done, err, self._on_progress, cancelled)
+
+    def _print_fallback(self, data: bytes, title: str, ex):
+        log_error(f"Cetak gagal: {ex!r}")
+        if messagebox.askyesno(core.APP_NAME, f"Cetak langsung gagal: {ex}\n\nBuka salinan dokumen ini di Microsoft "
+                               "Edge untuk dicetak dari sana?", parent=self.root):
+            try:
+                printing.open_in_edge(data, title)
+            except Exception as ex2:  # noqa: BLE001
+                show_error(self.root, "Microsoft Edge tidak bisa dibuka.", ex2)
+
+    # Buat PDF
+
+    def create_pdf(self, initial: Optional[list] = None):
+        if self.worker.busy:
+            return
+        opt = CreatePdfDialog(self.root, initial).result
+        if not opt:
+            return
+        first = opt["paths"][0]
+        temps = opt["temps"]
+
+        def cleanup():
+            for p in temps:
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+
+        stem = os.path.splitext(os.path.basename(first))[0] if len(opt["paths"]) == 1 and not temps else "PDF baru"
+        start = None if first in temps else os.path.dirname(first)
+        target = filedialog.asksaveasfilename(parent=self.root, title="Simpan PDF baru", defaultextension=".pdf",
+                                              filetypes=PDF_TYPES, initialdir=start, initialfile=stem + ".pdf")
+        if not target:
+            cleanup()
+            return
+        self._busy(True, "Membuat PDF…")
+
+        def job(progress, cancel):
+            import create
+            doc = create.build(opt["paths"], opt["size"], opt["margin"], opt["shrink"], progress, cancel)
+            try:
+                core.save_pdf(doc, target)
+                return doc.page_count
+            finally:
+                doc.close()
+
+        def done(n):
+            self._busy(False)
+            cleanup()
+            self.open_path(target)
+            self.set_status(f"PDF baru dibuat: {os.path.basename(target)}, {n} halaman.")
+
+        def err(e):
+            self._busy(False)
+            cleanup()
+            show_error(self.root, "PDF tidak bisa dibuat.", e)
+
+        def cancelled(_):
+            self._busy(False)
+            cleanup()
+            self.set_status("Pembuatan PDF dibatalkan.")
+
+        self.worker.run(job, done, err, self._on_progress, cancelled)
+
+    # Header, footer, watermark, stempel
+
+    def open_marks(self, mode: str):
+        v = self.view
+        if v is None or self.worker.busy:
+            return
+        self.commit_edits()
+        PageMarksDialog(self, v, mode)
+
+    def _fill_stamp_menu(self):
+        m = self.stamp_menu
+        m.delete(0, "end")
+        for item in stamps.PRESETS:
+            m.add_command(label=stamps.label_of(item), command=lambda i=item: self.choose_stamp(i))
+        own = stamps.load_library()
+        if own:
+            m.add_separator()
+            for item in own:
+                m.add_command(label=stamps.label_of(item), command=lambda i=item: self.choose_stamp(i))
+        m.add_separator()
+        m.add_command(label="Buat stempel teks…", command=self.new_text_stamp)
+        m.add_command(label="Tambah stempel dari gambar…", command=self.new_image_stamp)
+        if own:
+            sub = tk.Menu(m, tearoff=0, background=SURFACE, foreground=INK, activebackground=BRAND,
+                          activeforeground=INK, font=(UI_FONT, 10))
+            for item in own:
+                sub.add_command(label=stamps.label_of(item), command=lambda i=item: self.delete_stamp(i))
+            m.add_cascade(label="Hapus stempel buatan sendiri", menu=sub)
+
+    def choose_stamp(self, item: dict):
+        self.stamp_item = item
+        self.tool.set("stempel")
+        self.set_status(f"Stempel {stamps.name_of(item)}: klik atau tarik kotak di halaman. Geser dengan alat Pilih.")
+
+    def new_text_stamp(self):
+        item = stamps.TextStampDialog(self.root).result
+        if item:
+            stamps.save_library(stamps.load_library() + [item])
+            self.choose_stamp(item)
+
+    def new_image_stamp(self):
+        try:
+            item = stamps.ask_image_stamp(self.root)
+        except Exception as ex:  # noqa: BLE001
+            show_error(self.root, "Gambar stempel tidak bisa dipakai.", ex)
+            return
+        if item:
+            stamps.save_library(stamps.load_library() + [item])
+            self.choose_stamp(item)
+
+    def delete_stamp(self, item: dict):
+        if messagebox.askyesno(core.APP_NAME, f"Hapus stempel '{stamps.label_of(item)}' dari daftar?\n\n"
+                               "Stempel yang sudah ditempel di dokumen tidak ikut terhapus.", parent=self.root):
+            stamps.remove_from_library(item)
+            if self.stamp_item == item:
+                self.stamp_item = None
 
     def compress_current(self):
         v = self.view

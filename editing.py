@@ -9,6 +9,7 @@ Semua operasi berjalan lokal; tidak ada akses jaringan.
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
@@ -346,6 +347,43 @@ def annot_label(annot: pymupdf.Annot) -> str:
     }.get(annot.type[1], annot.type[1])
 
 
+@dataclass(frozen=True)
+class Style:
+    """Gaya satu potongan teks. Ukuran adalah ukuran dasar; superskrip dan subskrip
+    digambar lebih kecil saat ditulis."""
+    font: str
+    size: float
+    bold: bool = False
+    italic: bool = False
+    color: str = "#000000"
+    underline: bool = False
+    strike: bool = False
+    script: int = 0  # 1 superskrip, -1 subskrip
+    highlight: Optional[str] = None
+
+
+@dataclass
+class Para:
+    align: int  # 0 kiri, 1 tengah, 2 kanan, 3 rata kanan-kiri
+    runs: list  # [(teks, Style)]
+
+    @property
+    def text(self) -> str:
+        return "".join(t for t, _ in self.runs)
+
+
+def merge_runs(runs: list) -> list:
+    out = []
+    for t, st in runs:
+        if not t:
+            continue
+        if out and out[-1][1] == st:
+            out[-1] = (out[-1][0] + t, st)
+        else:
+            out.append((t, st))
+    return out
+
+
 @dataclass
 class TextBlock:
     """Satu paragraf atau blok teks horizontal di halaman, siap disunting di tempat."""
@@ -360,8 +398,8 @@ class TextBlock:
     align: int
     line_rects: list
     baseline: float = 0.0  # jarak garis dasar baris pertama dari tepi atas blok
-    underlines: list = field(default_factory=list)  # (rect, warna, tebal, jarak dari garis dasar, baris, teks)
-    line_styles: list = field(default_factory=list)  # (huruf, tebal, miring, warna) per baris keras
+    decor: list = field(default_factory=list)  # kotak objek garis bawah, coretan, dan stabilo milik blok ini
+    paras: list = field(default_factory=list)  # [Para], isi blok lengkap dengan gaya per potongan
 
 
 def _int_rgb(c: int) -> tuple:
@@ -384,11 +422,13 @@ def _line_segments(line: dict) -> list[dict]:
             if cur is None:
                 if blank:
                     continue
-                cur = {"chars": [], "boxes": [], "spans": [], "origin_y": sp["origin"][1],
+                cur = {"chars": [], "boxes": [], "spans": [], "span_boxes": [], "origin_y": sp["origin"][1],
                        "y0": sp["bbox"][1], "y1": sp["bbox"][3], "x0": x0, "x1": x1}
             if not cur["spans"] or cur["spans"][-1][0] is not sp:
                 cur["spans"].append([sp, ""])
+                cur["span_boxes"].append([])
             cur["spans"][-1][1] += ch["c"]
+            cur["span_boxes"][-1].append(ch["bbox"])
             cur["chars"].append(ch["c"])
             cur["boxes"].append((blank, x0, x1))
             cur["y0"], cur["y1"] = min(cur["y0"], sp["bbox"][1]), max(cur["y1"], sp["bbox"][3])
@@ -403,6 +443,9 @@ def _line_segments(line: dict) -> list[dict]:
         if g["text"]:
             g["rect"] = pymupdf.Rect(g["x0"], g["y0"], g["x1"], g["y1"])
             g["size"] = max(sp["size"] for sp, t in g["spans"] if t.strip())
+            # Ukuran yang paling banyak dipakai: satu kata besar tidak membuat baris dianggap berbeda.
+            g["main_size"] = max(((sp["size"], len(t.strip())) for sp, t in g["spans"] if t.strip()),
+                                 key=lambda x: x[1])[0]
             boxes = g["boxes"]
             end = next((i for i, b in enumerate(boxes) if b[0]), len(boxes))
             g["first_word"] = boxes[end - 1][2] - boxes[0][1] if end else 0
@@ -410,11 +453,89 @@ def _line_segments(line: dict) -> list[dict]:
     return out
 
 
-def _seg_style(g: dict) -> tuple:
-    sp = max(((sp, t) for sp, t in g["spans"] if t.strip()), key=lambda p: len(p[1]))[0]
+def _hex(c) -> str:
+    if isinstance(c, int):
+        return f"#{c & 0xFFFFFF:06x}"
+    return "#%02x%02x%02x" % tuple(max(0, min(255, round(v * 255))) for v in c[:3])
+
+
+def _span_style(sp: dict, underline: bool) -> Style:
     font, flags = sp["font"], sp.get("flags", 0)
-    return (font, bool(flags & 16) or "bold" in font.lower(),
-            bool(flags & 2) or "italic" in font.lower() or "oblique" in font.lower(), _int_rgb(sp.get("color", 0)))
+    sup = bool(flags & 1)
+    return Style(font=font, size=round(sp["size"] / 0.7 if sup else sp["size"], 2),
+                 bold=bool(flags & 16) or "bold" in font.lower(),
+                 italic=bool(flags & 2) or "italic" in font.lower() or "oblique" in font.lower(),
+                 color=_hex(sp.get("color", 0)), underline=underline, script=1 if sup else 0)
+
+
+def _stretched(lines: list) -> bool:
+    """Spasi antarkata di baris-baris yang tidak terakhir jelas lebih lebar dari spasi biasa:
+    ciri teks rata kanan-kiri."""
+    def spaces(g):
+        gaps, last_x1, seen_blank = [], None, False
+        for blank, x0, x1 in g["boxes"]:
+            if blank:
+                seen_blank = True
+            else:
+                if seen_blank and last_x1 is not None:
+                    gaps.append(x0 - last_x1)
+                last_x1, seen_blank = x1, False
+        return gaps
+    body = [w for g in lines[:-1] for w in spaces(g)]
+    if not body:
+        return False
+    tail = spaces(lines[-1])
+    normal = sum(tail) / len(tail) if tail else 0.28 * lines[-1]["main_size"]
+    return sum(body) / len(body) > 1.15 * normal
+
+
+def _para_align(lines: list, bbox: pymupdf.Rect) -> int:
+    """Perataan satu paragraf. Paragraf satu baris dinilai dari letaknya di dalam blok."""
+    if len(lines) > 1:
+        lefts = [g["x0"] for g in lines]
+        centers = [(g["x0"] + g["x1"]) / 2 for g in lines]
+        rights = [g["x1"] for g in lines]
+        spreads = [max(v) - min(v) for v in (lefts, centers, rights)]
+        if spreads[0] <= 3:
+            same_right = max(rights[:-1]) - min(rights[:-1]) < 1.0
+            return 3 if same_right and (len(lines) >= 4 or _stretched(lines)) else 0
+        return min(range(3), key=lambda i: spreads[i])
+    g = lines[0]
+    left, right = g["x0"] - bbox.x0, bbox.x1 - g["x1"]
+    # Tidak menempel di tepi mana pun dan jarak kiri-kanannya sebanding: rata tengah. Baris pendek
+    # yang hanya menjorok (jarak kiri jauh lebih kecil dari kanan) tetap rata kiri.
+    if left > 2 and right > 2 and (abs(left - right) < 2.5 or min(left, right) / max(left, right) > 0.5):
+        return 1
+    if left > 2 and right < 1.5:
+        return 2
+    return 0
+
+
+def _join_words(segs: list[dict]) -> list[dict]:
+    """Teks rata kanan-kiri sering terbaca sebagai kata-kata terpisah pada garis dasar yang sama.
+    Potongan yang berdampingan dengan celah wajar disatukan lagi menjadi satu baris."""
+    out: list[dict] = []
+    for g in sorted(segs, key=lambda g: (round(g["origin_y"], 1), g["x0"])):
+        prev = out[-1] if out else None
+        size = max(g["main_size"], prev["main_size"]) if prev else 0
+        if prev and abs(g["origin_y"] - prev["origin_y"]) < 0.3 * size and 0 <= g["x0"] - prev["x1"] <= 1.8 * size:
+            if not prev["chars"] or prev["chars"][-1].strip():
+                prev["chars"].append(" ")
+                prev["boxes"].append((True, prev["x1"], g["x0"]))
+                prev["spans"][-1][1] += " "
+                prev["span_boxes"][-1].append((prev["x1"], prev["y0"], g["x0"], prev["y1"]))
+            prev["chars"] += g["chars"]
+            prev["boxes"] += g["boxes"]
+            prev["spans"] += g["spans"]
+            prev["span_boxes"] += g["span_boxes"]
+            prev["x1"] = g["x1"]
+            prev["y0"], prev["y1"] = min(prev["y0"], g["y0"]), max(prev["y1"], g["y1"])
+            prev["text"] = "".join(prev["chars"]).strip()
+            prev["rect"] = pymupdf.Rect(prev["x0"], prev["y0"], prev["x1"], prev["y1"])
+            prev["size"] = max(prev["size"], g["size"])
+            continue
+        out.append(g)
+    return out
 
 
 def _cluster(segs: list[dict]) -> list[list[dict]]:
@@ -429,9 +550,15 @@ def _cluster(segs: list[dict]) -> list[list[dict]]:
             size = max(g["size"], last["size"])
             dy = g["origin_y"] - last["origin_y"]
             limit = 2.0 if g["blk"] == last["blk"] else 1.35
+            # Spasi lebar: MuPDF memecah tiap baris menjadi blok sendiri. Baris dengan ukuran huruf sama
+            # yang sejajar di tepi kiri, tengah, atau kanan tetap dianggap satu paragraf.
+            lined_up = (abs(g["x0"] - last["x0"]) < 2 or abs(g["x1"] - last["x1"]) < 2
+                        or abs((g["x0"] + g["x1"]) - (last["x0"] + last["x1"])) < 4)
+            if lined_up and abs(g["main_size"] - last["main_size"]) < 0.1:
+                limit = max(limit, 2.6)
             if not (0.5 * size < dy <= limit * size):
                 continue
-            if abs(g["size"] - last["size"]) > 0.25 * size:
+            if abs(g["main_size"] - last["main_size"]) > 0.25 * max(g["main_size"], last["main_size"]):
                 continue
             if len(c) > 1 and abs(dy - (last["origin_y"] - c[-2]["origin_y"])) > 0.25 * size:
                 continue
@@ -459,19 +586,28 @@ def _cluster(segs: list[dict]) -> list[list[dict]]:
     return out
 
 
-def _underlines(page: pymupdf.Page) -> list[tuple]:
-    """Garis tipis horizontal di halaman, kandidat garis bawah tautan atau teks."""
-    found = []
+def _decor(page: pymupdf.Page):
+    """Ruas garis horizontal (calon garis bawah atau coretan) dan kotak isi (calon stabilo) di
+    halaman, masing-masing bersama kotak objek gambar asalnya untuk dihapus saat ditulis ulang."""
+    lines, fills = [], []
     try:
         drawings = page.get_drawings()
-    except Exception:
-        return found
+    except Exception:  # noqa: BLE001
+        return lines, fills
     for d in drawings:
-        r = pymupdf.Rect(d["rect"])
-        if r.width > 3 and r.height <= 2.0:
-            color = d.get("color") or d.get("fill") or (0, 0, 0)
-            found.append((r, tuple(color), max(r.height, d.get("width") or 0.5)))
-    return found
+        stroke, fill, whole = d.get("color"), d.get("fill"), pymupdf.Rect(d["rect"])
+        for it in d["items"]:
+            if it[0] == "l":
+                p1, p2 = it[1], it[2]
+                if abs(p1.y - p2.y) < 0.6 and abs(p2.x - p1.x) > 2:
+                    lines.append((min(p1.x, p2.x), max(p1.x, p2.x), (p1.y + p2.y) / 2, whole))
+            elif it[0] == "re":
+                r = pymupdf.Rect(it[1])
+                if r.height <= 2.0 and r.width > 2 and (fill or stroke):
+                    lines.append((r.x0, r.x1, (r.y0 + r.y1) / 2, whole))
+                elif fill and not stroke and r.width > 2:
+                    fills.append((r, fill, whole))
+    return lines, fills
 
 
 def text_blocks(page: pymupdf.Page) -> list[TextBlock]:
@@ -487,7 +623,8 @@ def text_blocks(page: pymupdf.Page) -> list[TextBlock]:
             for g in _line_segments(l):
                 g["blk"] = n
                 segs.append(g)
-    rules = _underlines(page) if segs else []
+    segs = _join_words(segs)
+    rules, fills = _decor(page) if segs else ([], [])
     for lines in _cluster(segs):
         bbox = pymupdf.Rect(lines[0]["rect"])
         for g in lines[1:]:
@@ -504,39 +641,90 @@ def text_blocks(page: pymupdf.Page) -> list[TextBlock]:
                        spread([g["x1"] for g in lines])]
             if spreads[0] > 3:
                 align = min(range(3), key=lambda i: spreads[i])
-        parts, styles = [], [_seg_style(lines[0])]
+        lineheight = None
+        if len(lines) > 1:
+            # Spasi baris diukur dari pasangan baris yang ukuran hurufnya seragam; satu kata besar
+            # membuat jarak barisnya sendiri lebih lebar dan tidak mewakili paragraf.
+            pairs = list(zip(lines, lines[1:]))
+            even = sorted((b["origin_y"] - a["origin_y"]) / a["size"] for a, b in pairs
+                          if abs(a["size"] - a["main_size"]) < 0.1 and abs(b["size"] - a["size"]) < 0.1
+                          and abs(b["main_size"] - a["size"]) < 0.1)
+            if even:
+                lineheight = max(1.0, even[len(even) // 2])
+            else:
+                lineheight = max(1.0, min((b["origin_y"] - a["origin_y"]) / max(a["size"], b["size"])
+                                          for a, b in pairs))
+        decor: list = []
+
+        def marks(g, box, size):
+            """Garis bawah, coretan, dan stabilo yang menempel pada satu karakter."""
+            sx0, cy0, sx1, cy1 = box
+            width = max(0.5, sx1 - sx0)
+            base = g["origin_y"]
+            ul = st = False
+            for x0, x1, y, whole in rules:
+                if min(x1, sx1) - max(x0, sx0) < 0.5 * width:
+                    continue
+                if base - 1 <= y <= base + 0.4 * size + 1.5:
+                    ul = True
+                elif base - 0.6 * size <= y < base - 0.1 * size:
+                    st = True
+                else:
+                    continue
+                if whole not in decor:
+                    decor.append(whole)
+            hl = None
+            for r, color, whole in fills:
+                tight = 0.6 * size <= r.height <= 1.9 * size and r.width <= (g["x1"] - g["x0"]) + 2 * size
+                if tight and r.y0 <= (cy0 + cy1) / 2 <= r.y1 and min(r.x1, sx1) - max(r.x0, sx0) >= 0.5 * width:
+                    hl = _hex(color)
+                    if whole not in decor:
+                        decor.append(whole)
+                    break
+            return ul, st, hl
+
+        paras = [Para(align, [])]
+        para_lines: list[list] = [[]]
         for i, g in enumerate(lines):
-            parts.append(g["text"])
+            para_lines[-1].append(g)
+            pieces = [[sp, t, list(bx)] for (sp, t), bx in zip(g["spans"], g["span_boxes"])]
+            lead = len(pieces[0][1]) - len(pieces[0][1].lstrip())
+            pieces[0][1], pieces[0][2] = pieces[0][1][lead:], pieces[0][2][lead:]
+            trail = len(pieces[-1][1]) - len(pieces[-1][1].rstrip())
+            if trail:
+                pieces[-1][1], pieces[-1][2] = pieces[-1][1][:-trail], pieces[-1][2][:-trail]
+            for sp, t, boxes in pieces:
+                base_style = _span_style(sp, False)
+                for c, box in zip(t, boxes):
+                    ul, strike, hl = marks(g, box, sp["size"] / (0.7 if base_style.script else 1))
+                    paras[-1].runs.append((c, replace(base_style, underline=ul, strike=strike, highlight=hl)))
             if i < len(lines) - 1:
                 nxt = lines[i + 1]
                 # Sambungan lunak hanya bila baris berikutnya mulai di tepi yang sama dan kata
                 # pertamanya memang tidak muat di baris ini. Selain itu, ganti baris disengaja.
-                starts_at_edge = (abs(nxt["x0"] - bbox.x0) < 2 if align == 0 else
-                                  abs(nxt["x1"] - bbox.x1) < 2 if align == 2 else False)
+                starts_at_edge = nxt["x0"] <= g["x0"] + 2 and nxt["x0"] - bbox.x0 < 2
                 no_room = g["x1"] + 0.3 * g["size"] + nxt["first_word"] > bbox.x1 - 1
                 prose = len(g["text"].split()) >= 4 and not re.search(r"@|https?:|www\.", g["text"])
-                parts.append(" " if starts_at_edge and no_room and prose else "\n")
-                if parts[-1] == "\n":
-                    styles.append(_seg_style(nxt))
-        lineheight = None
-        if len(lines) > 1:
-            gaps = sorted(lines[i + 1]["origin_y"] - lines[i]["origin_y"] for i in range(len(lines) - 1))
-            lineheight = max(1.0, gaps[len(gaps) // 2] / main["size"])
-        under = []
-        for idx, g in enumerate(lines):
-            for r, color, width in rules:
-                near = g["origin_y"] - 1 <= r.y0 and r.y1 <= g["origin_y"] + 0.4 * g["size"] + 1.5
-                cover = min(r.x1, g["x1"]) - max(r.x0, g["x0"])
-                if near and cover >= 0.8 * r.width and cover >= 0.6 * (g["x1"] - g["x0"]):
-                    under.append((r, color, width, r.y0 - g["origin_y"], idx, g["text"]))
+                if starts_at_edge and no_room and prose:
+                    last_t, last_st = paras[-1].runs[-1]
+                    paras[-1].runs[-1] = (last_t + " ", last_st)
+                else:
+                    paras.append(Para(align, []))
+                    para_lines.append([])
+        for para, pl in zip(paras, para_lines):
+            para.runs = merge_runs(para.runs)
+            para.align = _para_align(pl, bbox)
+        weights = [(p.align, len(p.text)) for p in paras]
+        align = max({a for a, _ in weights}, key=lambda a: sum(n for b, n in weights if b == a))
         flags = main.get("flags", 0)
         font = main["font"]
         blocks.append(TextBlock(
-            bbox=bbox, text="".join(parts), size=main["size"], color=_int_rgb(main.get("color", 0)), font=font,
+            bbox=bbox, text="\n".join(p.text for p in paras), size=main["size"],
+            color=_int_rgb(main.get("color", 0)), font=font,
             bold=bool(flags & 16) or "bold" in font.lower(), italic=bool(flags & 2) or "italic" in font.lower()
             or "oblique" in font.lower(), lineheight=lineheight, align=align,
             line_rects=[pymupdf.Rect(g["rect"]) for g in lines],
-            baseline=lines[0]["origin_y"] - bbox.y0, underlines=under, line_styles=styles))
+            baseline=lines[0]["origin_y"] - bbox.y0, decor=decor, paras=paras))
     blocks.sort(key=lambda b: (b.bbox.y0, b.bbox.x0))
     return blocks
 
@@ -691,18 +879,33 @@ def _tk_family(name: str) -> str:
     return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", fam) if " " not in fam else fam
 
 
-def tk_font_for(block: TextBlock) -> str:
+_TK_FAMILY: dict = {}
+
+
+def tk_family_for(font: str, bold: bool = False, italic: bool = False) -> str:
     """Nama keluarga huruf untuk kotak edit di layar (tampilan saja)."""
-    fam = family_key(block.font)
-    for key in ((fam, block.bold, block.italic), (fam, False, False)):
-        path = font_index().get(key)
+    key = (font, bold, italic)
+    if key in _TK_FAMILY:
+        return _TK_FAMILY[key]
+    fam = family_key(font)
+    result = None
+    for k in ((fam, bold, italic), (fam, False, False)):
+        path = font_index().get(k)
         if path:
             try:
-                return _tk_family(pymupdf.Font(fontfile=path).name)
+                result = _tk_family(pymupdf.Font(fontfile=path).name)
+                break
             except Exception:  # noqa: BLE001
                 pass
-    b = _builtin_font(block.font)
-    return {"he": "Arial", "ti": "Times New Roman", "co": "Courier New"}[b[:2]]
+    if result is None:
+        b = _builtin_font(font)
+        result = {"he": "Arial", "ti": "Times New Roman", "co": "Courier New"}[b[:2]]
+    _TK_FAMILY[key] = result
+    return result
+
+
+def tk_font_for(block: TextBlock) -> str:
+    return tk_family_for(block.font, block.bold, block.italic)
 
 
 def _remove_text(page: pymupdf.Page, rects) -> None:
@@ -719,10 +922,10 @@ def _remove_text(page: pymupdf.Page, rects) -> None:
 
 def delete_text_block(page: pymupdf.Page, block: TextBlock) -> None:
     _remove_text(page, block.line_rects)
-    if block.underlines:
-        # Hanya garis yang seluruhnya tertutup kotak ini yang terhapus, jadi garis tabel aman.
-        for r, *_ in block.underlines:
-            page.add_redact_annot(pymupdf.Rect(r.x0 - 0.5, r.y0 - 0.5, r.x1 + 0.5, r.y1 + 0.5))
+    if block.decor:
+        # Hanya objek yang seluruhnya tertutup kotak ini yang terhapus, jadi garis tabel aman.
+        for r in block.decor:
+            page.add_redact_annot(pymupdf.Rect(r.x0 - 0.6, r.y0 - 0.6, r.x1 + 0.6, r.y1 + 0.6))
         page.apply_redactions(
             images=getattr(pymupdf, "PDF_REDACT_IMAGE_NONE", 0),
             graphics=getattr(pymupdf, "PDF_REDACT_LINE_ART_REMOVE_IF_COVERED", 1),
@@ -730,146 +933,152 @@ def delete_text_block(page: pymupdf.Page, block: TextBlock) -> None:
         )
 
 
-def write_text_block(page: pymupdf.Page, rect, text: str, block: TextBlock) -> FontChoice:
-    choice = resolve_font(page, block, text)
-    kw = dict(fontsize=block.size, color=block.color, align=block.align)
-    if choice.builtin:
-        kw["fontname"] = choice.builtin
-    else:
-        alias = "PrimeF" + str(abs(hash(choice.file or choice.label)) % 100000)
-        page.insert_font(fontname=alias, fontfile=choice.file, fontbuffer=choice.buffer)
-        kw["fontname"] = alias
+GENERIC = {"he": "sans-serif", "ti": "serif", "co": "monospace"}
+
+
+def plain_paras(text: str, block: TextBlock) -> list:
+    """Teks polos menjadi paragraf bergaya utama blok (untuk teks dari luar penyunting)."""
+    st = Style(font=block.font, size=round(block.size, 2), bold=block.bold, italic=block.italic,
+               color=_hex(block.color))
+    align = block.paras[0].align if block.paras else block.align
+    return [Para(align, [(line, st)] if line else []) for line in text.split("\n")]
+
+
+def _font_faces(page: pymupdf.Page, block: TextBlock, paras: list):
+    """Pilih berkas huruf untuk setiap kombinasi (huruf, tebal, miring) dan siapkan @font-face."""
+    samples: dict = {}
+    for p in paras:
+        for t, st in p.runs:
+            key = (st.font, st.bold, st.italic)
+            samples[key] = samples.get(key, "") + t
+    arch = pymupdf.Archive()
+    faces, mapping, choices = [], {}, {}
+    for i, (key, sample) in enumerate(samples.items()):
+        alt = replace(block, font=key[0], bold=key[1], italic=key[2])
+        ch = resolve_font(page, alt, sample)
+        choices[key] = ch
+        if ch.builtin:
+            mapping[key] = (GENERIC[ch.builtin[:2]], "bold" if key[1] else "normal",
+                            "italic" if key[2] else "normal")
+        else:
+            data = ch.buffer
+            if data is None:
+                with open(ch.file, "rb") as f:
+                    data = f.read()
+            arch.add(data, f"f{i}.ttf")
+            faces.append(f"@font-face {{font-family: pf{i}; src: url(f{i}.ttf);}}")
+            mapping[key] = (f"pf{i}", "normal", "normal")
+    return arch, " ".join(faces), mapping, choices
+
+
+def _html(paras: list, mapping: dict, block: TextBlock) -> str:
+    lh = block.lineheight or 1.2
+    out = [f'<div style="line-height:{lh:.4f}">']
+    for p in paras:
+        align = ("left", "center", "right", "justify")[p.align]
+        if not p.text:
+            size = p.runs[0][1].size if p.runs else block.size
+            out.append(f'<p style="text-align:{align};font-size:{size:g}pt">&#160;</p>')
+            continue
+        out.append(f'<p style="text-align:{align}">')
+        for t, st in p.runs:
+            fam, weight, slant = mapping[(st.font, st.bold, st.italic)]
+            css = [f"font-family:{fam}", f"font-weight:{weight}", f"font-style:{slant}", f"color:{st.color}"]
+            deco = [name for name, on in (("underline", st.underline), ("line-through", st.strike)) if on]
+            if deco:
+                css.append("text-decoration:" + " ".join(deco))
+            if st.highlight:
+                css.append(f"background-color:{st.highlight}")
+            if st.script:
+                tag = "sup" if st.script > 0 else "sub"
+                span = f'<span style="{";".join(css)}">{html.escape(t)}</span>'
+                out.append(f'<{tag} style="font-size:{st.size * 0.7:g}pt">{span}</{tag}>')
+            else:
+                css.append(f"font-size:{st.size:g}pt")
+                out.append(f'<span style="{";".join(css)}">{html.escape(t)}</span>')
+        out.append("</p>")
+    out.append("</div>")
+    return "".join(out)
+
+
+def _measure_html(width: float, text: str, css: str, arch) -> tuple[float, float]:
+    """Tata letak percobaan: posisi garis dasar baris pertama dari tepi atas, dan tinggi terpakai."""
+    scratch = pymupdf.open()
+    try:
+        p = scratch.new_page(width=width + 20, height=14400)
+        spare, _ = p.insert_htmlbox(pymupdf.Rect(0, 0, width, 14000), text, css=css, archive=arch, scale_low=1)
+        first = None
+        for b in p.get_text("dict")["blocks"]:
+            for line in b.get("lines", []):
+                ys = [sp["origin"][1] for sp in line["spans"] if sp["text"].strip()]
+                if ys:
+                    first = max(ys)
+                    break
+            if first is not None:
+                break
+        return (first or 0.0), (14000 - spare if spare >= 0 else 14000)
+    finally:
+        scratch.close()
+
+
+def write_rich_block(page: pymupdf.Page, rect, paras: list, block: TextBlock) -> FontChoice:
+    """Tulis paragraf bergaya di posisi blok. Garis dasar baris pertama, jarak baris, dan lebar
+    blok mengikuti aslinya; huruf, ukuran, tebal, miring, warna, garis bawah, coret, stabilo,
+    superskrip, dan subskrip mengikuti setiap potongan teks."""
+    arch, faces, mapping, choices = _font_faces(page, block, paras)
+    css = faces + " body{margin:0} p{margin:0;white-space:pre-wrap}"
+    text = _html(paras, mapping, block)
     r = pymupdf.Rect(rect)
-    # insert_textbox mengatur baris memakai metrik huruf, jadi posisi baris pertama
-    # dan jarak antarbaris diukur dulu lalu disesuaikan dengan blok aslinya.
-    first, gap1 = _measure(choice, kw)
-    if block.lineheight and gap1 > 0:
-        kw["lineheight"] = block.lineheight * block.size / gap1
-    if block.baseline > 0:
-        r.y0 += block.baseline - first
+    aligns = [p.align for p in paras if p.text] or [block.align]
+    align = max(set(aligns), key=aligns.count)
     # Sedikit kelonggaran lebar agar teks yang sama tidak terbungkus ulang; titik tengah
     # dan tepi kanan tetap di tempat untuk teks rata tengah dan rata kanan.
     pad = max(2.0, r.width * 0.03)
-    if block.align == 1:
-        r.x0 -= pad / 2
-        r.x1 += pad / 2
-    elif block.align == 2:
+    if align == 1:
+        r.x0, r.x1 = r.x0 - pad / 2, r.x1 + pad / 2
+    elif align == 2:
         r.x0 -= pad
-    else:
+    elif align == 0:
         r.x1 += pad
-    r.y1 = max(r.y1, r.y0 + block.size * 1.6)
-    for _ in range(60):
-        probe = _fits(page, choice, r, text, kw)
-        if probe is not None:
-            hard = text.split("\n")
-            mixed = len(set(block.line_styles)) > 1 and len(block.line_styles) == len(hard)
-            if mixed:
-                _write_lines(page, block, probe, hard, kw, choice)
-            else:
-                page.insert_textbox(r, text, **kw)
-            for (x0, x1, base, _), mark in zip(probe, _underlined(block, [t for *_, t in probe])):
-                if mark:
-                    _, color, width, offset, *_ = mark
-                    y = base + offset + width / 2
-                    page.draw_line((x0, y), (x1, y), color=color, width=width)
-            if not choice.builtin:
-                choice.embedded_new = True
-            return choice
-        r.y1 += block.size
-    raise ValueError("Teks terlalu panjang untuk ditempatkan di halaman.")
+    first, used = _measure_html(r.width, text, css, arch)
+    top = r.y0 + (block.baseline - first if block.baseline > 0 else 0)
+    box = pymupdf.Rect(r.x0, top, r.x1, top + used + 2)
+    for _ in range(20):
+        spare, _scale = page.insert_htmlbox(box, text, css=css, archive=arch, scale_low=1)
+        if spare >= 0:
+            break
+        box.y1 += block.size * 2
+    else:
+        raise ValueError("Teks terlalu panjang untuk ditempatkan di halaman.")
+    main = choices.get((block.font, block.bold, block.italic)) or next(iter(choices.values()))
+    # Mesin HTML menanam huruf secara utuh; berkas dirampingkan lagi saat disimpan.
+    main.embedded_new = True
+    return main
 
 
-def _write_lines(page: pymupdf.Page, block: TextBlock, probe: list, hard: list[str], kw: dict,
-                 main: FontChoice) -> None:
-    """Tulis baris demi baris agar tiap baris keras mempertahankan warna dan hurufnya sendiri,
-    misalnya surel biru di atas nama hitam tebal."""
-    fonts: dict = {}
-    idx, acc = 0, ""
-    for x0, x1, base, line in probe:
-        while idx < len(hard) - 1 and not hard[idx].strip():
-            idx += 1
-        style = block.line_styles[idx]
-        if style not in fonts:
-            alt = replace(block, font=style[0], bold=style[1], italic=style[2], color=style[3])
-            ch = resolve_font(page, alt, hard[idx])
-            name = ch.builtin
-            if not name:
-                name = "PrimeF" + str(abs(hash(ch.file or ch.label)) % 100000)
-                page.insert_font(fontname=name, fontfile=ch.file, fontbuffer=ch.buffer)
-                main.embedded_new = True
-                f = pymupdf.Font(fontfile=ch.file, fontbuffer=ch.buffer)
-            else:
-                f = pymupdf.Font(name)
-            fonts[style] = (name, f)
-        name, f = fonts[style]
-        w = f.text_length(line, fontsize=kw["fontsize"])
-        x = x0 if block.align == 0 else (x0 + x1 - w) / 2 if block.align == 1 else x1 - w
-        page.insert_text((x, base), line, fontname=name, fontsize=kw["fontsize"], color=style[3])
-        acc = (acc + " " + line).strip()
-        if len(acc.split()) >= len(hard[idx].split()) and idx < len(hard) - 1:
-            idx, acc = idx + 1, ""
-
-
-def _underlined(block: TextBlock, new_lines: list[str]) -> list:
-    """Garis bawah asli untuk tiap baris hasil tulis ulang, atau None bila baris itu polos."""
-    if not block.underlines:
-        return [None] * len(new_lines)
-    by_index = {u[4]: u for u in block.underlines}
-    if len(by_index) == len(block.line_rects):
-        return [block.underlines[0]] * len(new_lines)
-    if len(new_lines) == len(block.line_rects):
-        return [by_index.get(i) for i in range(len(new_lines))]
-    by_text = {u[5]: u for u in block.underlines}
-    return [by_text.get(t) for t in new_lines]
-
-
-def _fits(page: pymupdf.Page, choice: FontChoice, rect, text: str, kw: dict):
-    """Tata letak percobaan di halaman kosong seukuran halaman asli. Mengembalikan posisi
-    setiap baris (x0, x1, garis dasar) bila teks muat, atau None bila tidak."""
-    scratch = pymupdf.open()
-    try:
-        box = page.cropbox
-        p = scratch.new_page(width=max(box.width, rect.x1 + 10), height=max(box.height, rect.y1 + 10))
-        if not choice.builtin:
-            p.insert_font(fontname=kw["fontname"], fontfile=choice.file, fontbuffer=choice.buffer)
-        if p.insert_textbox(rect, text, **kw) < 0:
-            return None
-        lines = []
-        for b in p.get_text("dict")["blocks"]:
-            for l in b.get("lines", []):
-                spans = [sp for sp in l["spans"] if sp["text"].strip()]
-                if spans:
-                    lines.append((min(sp["bbox"][0] for sp in spans), max(sp["bbox"][2] for sp in spans),
-                                  spans[0]["origin"][1], "".join(sp["text"] for sp in l["spans"]).strip()))
-        return lines
-    finally:
-        scratch.close()
-
-
-def _measure(choice: FontChoice, kw: dict) -> tuple[float, float]:
-    """Ukur pada halaman percobaan: posisi garis dasar baris pertama dari tepi atas kotak,
-    dan jarak antarbaris bila lineheight=1. Keduanya bergantung pada metrik huruf."""
-    scratch = pymupdf.open()
-    try:
-        p = scratch.new_page(width=3000, height=3000)
-        if not choice.builtin:
-            p.insert_font(fontname=kw["fontname"], fontfile=choice.file, fontbuffer=choice.buffer)
-        probe = {k: v for k, v in kw.items() if k in ("fontname", "fontsize")}
-        p.insert_textbox(pymupdf.Rect(0, 0, 2900, 2900), "Xg\nXg", lineheight=1.0, **probe)
-        ys = [l["spans"][0]["origin"][1] for b in p.get_text("dict")["blocks"] for l in b.get("lines", [])]
-        if len(ys) >= 2:
-            return ys[0], ys[1] - ys[0]
-    finally:
-        scratch.close()
-    size = kw.get("fontsize", 11)
-    return size, size * 1.15
-
-
-def replace_text_block(page: pymupdf.Page, block: TextBlock, new_text: str,
-                       new_display_rect=None) -> Optional[FontChoice]:
-    """Ganti isi blok (atau pindahkan blok bila new_display_rect diberikan).
-    Teks dibungkus ulang mengikuti lebar blok, ukuran, warna, dan perataan aslinya."""
+def replace_text_block(page: pymupdf.Page, block: TextBlock, new_text: Optional[str] = None,
+                       new_display_rect=None, paras: Optional[list] = None) -> Optional[FontChoice]:
+    """Ganti isi blok (atau pindahkan blok bila new_display_rect diberikan). Tanpa paras, paragraf
+    yang tidak berubah tetap memakai gaya per potongannya, sedangkan paragraf yang berubah memakai
+    gaya utama blok."""
     target = block.bbox if new_display_rect is None else to_page_rect(page, new_display_rect)
+    if paras is None:
+        if new_text is None or new_text == block.text:
+            paras = block.paras
+        else:
+            lines = new_text.split("\n")
+            same_count = len(lines) == len(block.paras)
+            paras = []
+            for i, line in enumerate(lines):
+                orig = block.paras[i] if same_count else None
+                if orig is not None and orig.text == line:
+                    paras.append(orig)
+                elif orig is not None and orig.runs:
+                    # Baris yang berubah mengikuti gaya dominan baris aslinya di posisi yang sama.
+                    st = max(orig.runs, key=lambda r: len(r[0]))[1]
+                    paras.append(Para(orig.align, [(line, st)] if line else []))
+                else:
+                    paras.append(plain_paras(line, block)[0])
     dx, dy = target.x0 - block.bbox.x0, target.y0 - block.bbox.y0
     # Redaksi ikut membuang tautan di area itu, jadi tautan dicatat lalu dipasang lagi.
     links = []
@@ -880,9 +1089,9 @@ def replace_text_block(page: pymupdf.Page, block: TextBlock, new_text: str,
             link["from"] = pymupdf.Rect(r.x0 + dx, r.y0 + dy, r.x1 + dx, r.y1 + dy)
             links.append(link)
     delete_text_block(page, block)
-    if not new_text.strip():
+    if not any(p.text.strip() for p in paras):
         return None
-    choice = write_text_block(page, target, new_text, block)
+    choice = write_rich_block(page, target, paras, block)
     for link in links:
         page.insert_link(link)
     return choice

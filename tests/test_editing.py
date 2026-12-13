@@ -201,7 +201,10 @@ def test_columns():
     blocks = E.text_blocks(doc[0])
     sig = [b for b in blocks if "markathing" in b.text]
     assert len(sig) == 2 and all(b.text == "markathing.id@gmail.com\nWannanda Azhar Saputra" for b in sig), sig
-    assert all(len(b.underlines) == 1 and b.underlines[0][4] == 0 for b in sig)
+    for b in sig:
+        email, name = b.paras
+        assert len(b.decor) == 1 and email.runs[0][1].underline and not name.runs[0][1].underline
+        assert email.runs[0][1].color != "#000000" and name.runs[0][1].color == "#000000"
     para = [b for b in blocks if "kuasa" in b.text][0]
     assert "\n" not in para.text, "baris paragraf yang terbungkus harus disambung dengan spasi"
     left = min(sig, key=lambda b: b.bbox.x0)
@@ -220,6 +223,70 @@ def test_columns():
     rules = [d["rect"] for d in doc[0].get_drawings() if d["rect"].height < 2]
     assert len(rules) == 2 and any(r.y0 > 400 for r in rules), "garis bawah ikut berpindah, tidak tertinggal"
     print("OK dua kolom dalam satu blok, warna per baris, garis bawah, dan tautan")
+
+
+def test_rich_text():
+    from dataclasses import replace as rp
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_textbox(pymupdf.Rect(72, 100, 420, 200), "Paragraf contoh untuk format teks kaya.\nBaris kedua.",
+                        fontname="helv", fontsize=11)
+    block = [b for b in E.text_blocks(page) if "contoh" in b.text][0]
+    base = block.paras[0].runs[0][1]
+    S = lambda **k: rp(base, **k)
+    paras = [E.Para(0, [("Kata ", S()), ("tebal", S(bold=True)), (" dan ", S()), ("miring", S(italic=True)),
+                        (" ", S()), ("garis", S(underline=True)), (" ", S()), ("coret", S(strike=True)),
+                        (" ", S()), ("biru", S(color="#0066cc")), (" ", S()), ("stabilo", S(highlight="#ffff00")),
+                        (" x", S()), ("2", S(script=1)), (" ", S()), ("besar", S(size=16))]),
+             E.Para(1, [("Tengah", S())])]
+    E.replace_text_block(page, block, paras=paras)
+
+    def runs_of(pg):
+        b = [b for b in E.text_blocks(pg) if "tebal" in b.text][0]
+        return b, {t.strip(): st for p in b.paras for t, st in p.runs if t.strip()}
+
+    b2, got = runs_of(page)
+    assert got["tebal"].bold and not got["Kata"].bold, got
+    assert got["miring"].italic and got["garis"].underline and got["coret"].strike, got
+    assert got["biru"].color == "#0066cc" and got["stabilo"].highlight == "#ffff00", got
+    assert abs(got["besar"].size - 16) < 0.2 and got["2"].script == 1, got
+    assert b2.paras[-1].align == 1 and b2.paras[-1].text == "Tengah"
+    assert abs(b2.bbox.y0 - block.bbox.y0) < 3, "garis dasar baris pertama tetap di tempat"
+    # Penyuntingan kedua tidak boleh meninggalkan stabilo, garis, atau teks ganda.
+    E.replace_text_block(page, b2, paras=b2.paras)
+    fills = [d for d in page.get_drawings() if d.get("fill") and d["fill"][2] < 0.1]
+    assert len(fills) == 1, fills
+    assert page.get_text().count("tebal") == 1
+    b3, got3 = runs_of(page)
+    assert got3["coret"].strike and got3["garis"].underline and got3["stabilo"].highlight == "#ffff00"
+    # Spasi baris pada paragraf berukuran seragam: 2,0 tertulis dan terbaca kembali, dan bertahan
+    # saat blok disunting ulang tanpa perubahan.
+    pg = doc.new_page()
+    pg.insert_textbox(pymupdf.Rect(72, 100, 300, 300), "Paragraf contoh yang cukup panjang supaya terbungkus "
+                      "menjadi beberapa baris di dalam kotak teks ini.", fontname="helv", fontsize=11)
+    pb = E.text_blocks(pg)[0]
+    E.replace_text_block(pg, rp(pb, lineheight=2.0), paras=pb.paras)
+    pb2 = E.text_blocks(pg)[0]
+    assert pb2.lineheight and abs(pb2.lineheight - 2.0) < 0.05 and pb2.text == pb.text, (pb2.lineheight, pb2.text)
+    E.replace_text_block(pg, pb2, paras=pb2.paras)
+    pb3 = E.text_blocks(pg)[0]
+    assert abs(pb3.bbox.y0 - pb2.bbox.y0) < 0.5 and abs(pb3.bbox.y1 - pb2.bbox.y1) < 0.5, "sunting ulang tidak menggeser"
+    # Rata kanan-kiri: kata-kata yang direnggangkan tetap terbaca sebagai satu paragraf utuh.
+    jp = [rp(p, align=3) for p in pb3.paras]
+    E.replace_text_block(pg, pb3, paras=jp)
+    jb = E.text_blocks(pg)
+    assert len(jb) == 1 and jb[0].text == pb.text and jb[0].paras[0].align == 3, [(b.text, b.paras[0].align) for b in jb]
+    # Halaman berputar: teks hasil edit tetap di posisi dan arah teks aslinya.
+    page2 = doc.new_page()
+    page2.insert_text((72, 120), "Teks di halaman berputar", fontname="helv", fontsize=11)
+    page2.set_rotation(90)
+    blk = E.text_blocks(page2)[0]
+    E.replace_text_block(page2, blk, "Teks sudah diubah")
+    nb = E.text_blocks(page2)[0]
+    assert nb.text == "Teks sudah diubah" and abs(nb.bbox.x0 - blk.bbox.x0) < 3 and abs(nb.bbox.y0 - blk.bbox.y0) < 3, \
+        (nb.text, nb.bbox, blk.bbox)
+    print("OK format per kata: tebal, miring, garis bawah, coret, warna, stabilo, superskrip, ukuran, perataan, "
+          "spasi baris, sunting ulang, halaman berputar")
 
 
 def test_images():
@@ -349,6 +416,7 @@ if __name__ == "__main__":
     test_selection_markup_copy()
     test_text_blocks()
     test_columns()
+    test_rich_text()
     test_images()
     test_clear_area()
     test_pages_and_search()

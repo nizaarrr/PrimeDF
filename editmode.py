@@ -9,20 +9,18 @@ sudutnya untuk mengubah ukuran, dan Delete untuk menghapus.
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from typing import Optional
 
 import tkinter as tk
-from tkinter import filedialog, font as tkfont
+from tkinter import filedialog
 
 import editing as E
 from panels import BRAND, BRAND_DEEP, INK, SURFACE, UI_FONT
+from richtext import RichEditor
 
 GUIDE = "#8E9A8E"       # garis bantu blok saat mode edit; bukan teks, hanya penanda posisi
 IMAGE_TYPES = [("Gambar", "*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff"), ("Semua berkas", "*.*")]
-
-
-def _hex(rgb) -> str:
-    return "#%02x%02x%02x" % tuple(max(0, min(255, round(c * 255))) for c in rgb[:3])
 
 
 class ContentEditor:
@@ -240,8 +238,9 @@ class ContentEditor:
         if choice is None:
             self.v.app.set_status(f"{prefix}.")
             return
-        if not choice.builtin:
-            self.v.document.fonts_added = True
+        # Mesin HTML menanam huruf secara utuh, termasuk pengganti Helvetica dan Times;
+        # tandai agar berkas dirampingkan saat disimpan.
+        self.v.document.fonts_added = True
         note = "" if "(pengganti)" not in choice.label else " Huruf aslinya tidak tersedia di komputer ini."
         self.v.app.set_status(f"{prefix}. Huruf: {choice.label}.{note}")
 
@@ -250,73 +249,65 @@ class ContentEditor:
         if not self.v.app.fonts_ready:
             v.app.set_status("Menyiapkan daftar huruf di komputer ini (hanya sekali)…")
             v.update_idletasks()
-        family = E.tk_font_for(block)
+        E.font_index()
         v.app.fonts_ready = True
         x0, y0, x1, y1 = self._canvas_rect(pno, block.bbox)
-        size_px = max(6, round(block.size * v.zoom))
-        f = tkfont.Font(family=family, size=-size_px, weight="bold" if block.bold else "normal",
-                        slant="italic" if block.italic else "roman")
-        line_px = (block.lineheight or 1.2) * block.size * v.zoom
-        extra = max(0, round(line_px - f.metrics("linespace")))
-        txt = tk.Text(v.canvas, font=f, foreground=_hex(block.color), background=SURFACE, wrap="word",
-                      borderwidth=0, padx=0, pady=0, highlightthickness=2, highlightcolor=BRAND_DEEP,
-                      highlightbackground=BRAND_DEEP, insertbackground=INK, insertwidth=2, undo=True,
-                      spacing1=0, spacing2=extra, spacing3=extra, relief="flat",
-                      selectbackground=BRAND, selectforeground=INK)
-        txt.insert("1.0", block.text)
-        txt.tag_configure("align", justify={0: "left", 1: "center", 2: "right"}.get(block.align, "left"))
-        txt.tag_add("align", "1.0", "end")
-        styles = block.line_styles
-        fonts = [f]
-        if len(set(styles)) > 1 and len(styles) == int(txt.index("end-1c").split(".")[0]):
-            # Setiap baris keras tampil dengan warna dan ketebalan aslinya, misalnya surel biru di atas nama hitam.
-            for i, (_font, bold, italic, color) in enumerate(styles):
-                lf = tkfont.Font(family=family, size=-size_px, weight="bold" if bold else "normal",
-                                 slant="italic" if italic else "roman")
-                fonts.append(lf)
-                txt.tag_configure(f"l{i}", foreground=_hex(color), font=lf)
-                txt.tag_add(f"l{i}", f"{i + 1}.0", f"{i + 2}.0")
-        marked = {u[4] for u in block.underlines}
-        if marked:
-            txt.tag_configure("ul", underline=True)
-            if len(marked) == len(block.line_rects):
-                txt.tag_add("ul", "1.0", "end")
-            elif block.text.count("\n") + 1 == len(block.line_rects):
-                for i in marked:
-                    txt.tag_add("ul", f"{i + 1}.0", f"{i + 1}.end")
-        txt.edit_reset()
+        txt = RichEditor(v.canvas, v.zoom, block, on_state=self._on_state)
+        txt.load(block.paras or E.plain_paras(block.text, block))
         pad = 3
         width = (x1 - x0) * 1.03 + 2 * pad + 4
         height = (y1 - y0) + 2 * pad + 4
         win = v.canvas.create_window(x0 - pad, y0 - pad, window=txt, anchor="nw", width=width, height=height,
                                      tags=("editor",))
-        self.editor = {"pno": pno, "block": block, "txt": txt, "win": win, "min_h": height,
-                       "line_px": f.metrics("linespace") + extra, "font": f, "fonts": fonts}
+        self.editor = {"pno": pno, "block": block, "txt": txt, "win": win, "min_h": height}
         txt.bind("<Escape>", lambda e: (self.cancel(), "break")[1])
         txt.bind("<Control-Return>", lambda e: (self.commit(), "break")[1])
-        txt.bind("<KeyRelease>", lambda e: self._autosize())
+        # Pintasan seperti Word.
+        keys = {"b": lambda st: replace(st, bold=not st.bold), "i": lambda st: replace(st, italic=not st.italic),
+                "u": lambda st: replace(st, underline=not st.underline),
+                "bracketright": lambda st: replace(st, size=st.size + 1),
+                "bracketleft": lambda st: replace(st, size=max(4, st.size - 1))}
+        for key, fn in keys.items():
+            txt.bind(f"<Control-{key}>", lambda e, fn=fn: (txt.format(fn), "break")[1])
+            if len(key) == 1:
+                txt.bind(f"<Control-{key.upper()}>", lambda e, fn=fn: (txt.format(fn), "break")[1])
+        for key, align in (("l", 0), ("e", 1), ("r", 2), ("j", 3)):
+            txt.bind(f"<Control-{key}>", lambda e, a=align: (txt.set_align(a), "break")[1])
         v.update_idletasks()
         txt.mark_set("insert", txt.index(f"@{int(cx - x0)},{int(cy - y0)}"))
         txt.focus_set()
         self._autosize()
-        v.app.set_status("Mengedit teks. Klik di luar kotak atau tekan Ctrl+Enter untuk menerapkan, Esc untuk batal.")
+        bar = getattr(v.app, "format_bar", None)
+        if bar is not None:
+            bar.attach(txt)
+        v.app.set_status("Mengedit teks. Format huruf ada di tab Format teks. "
+                         "Ctrl+Enter atau klik di luar kotak untuk menerapkan, Esc untuk batal.")
+
+    def _on_state(self, txt):
+        self._autosize()
+        # Tinggi baris baru terhitung setelah Tk menata ulang; ukur sekali lagi saat itu.
+        self.v.after_idle(self._autosize)
+        bar = getattr(self.v.app, "format_bar", None)
+        if bar is not None:
+            bar.sync(txt)
 
     def _autosize(self):
         ed = self.editor
         if not ed:
             return
         txt = ed["txt"]
-        txt.tag_add("align", "1.0", "end")
         try:
-            lines = int(txt.count("1.0", "end", "displaylines")[0])
+            h = int(txt.count("1.0", "end", "ypixels")[0])
         except (tk.TclError, TypeError, IndexError):
             return
-        h = max(ed["min_h"], lines * ed["line_px"] + 10)
-        self.v.canvas.itemconfigure(ed["win"], height=h)
+        self.v.canvas.itemconfigure(ed["win"], height=max(ed["min_h"], h + 10))
 
     def _close_editor(self) -> Optional[dict]:
         ed, self.editor = self.editor, None
         if ed:
+            bar = getattr(self.v.app, "format_bar", None)
+            if bar is not None:
+                bar.detach()
             self.v.canvas.delete(ed["win"])
             ed["txt"].destroy()
         return ed
@@ -331,17 +322,20 @@ class ContentEditor:
         ed = self.editor
         if not ed:
             return
-        new = ed["txt"].get("1.0", "end-1c")
+        txt, block = ed["txt"], ed["block"]
+        paras, lineheight = txt.paras(), txt.lineheight
         self._close_editor()
-        block = ed["block"]
-        if new == block.text:
+        same_lh = abs(lineheight - (block.lineheight or 1.2)) < 1e-6
+        if paras == block.paras and same_lh:
             self.v.app.set_status("Tidak ada perubahan teks.")
             self.v._draw_overlays()
             return
+        target = block if same_lh else replace(block, lineheight=lineheight)
+        has_text = any(p.text.strip() for p in paras)
         try:
-            with self.v.document.op("Edit teks" if new.strip() else "Hapus teks"):
-                choice = E.replace_text_block(self.v.doc[ed["pno"]], block, new)
-            self._note_font(choice, "Teks diubah" if new.strip() else "Blok teks dihapus")
+            with self.v.document.op("Edit teks" if has_text else "Hapus teks"):
+                choice = E.replace_text_block(self.v.doc[ed["pno"]], target, paras=paras)
+            self._note_font(choice, "Teks diubah" if has_text else "Blok teks dihapus")
         except Exception as ex:  # noqa: BLE001
             self.v.app.report_error("Teks tidak bisa diterapkan.", ex)
         self.v.changed()

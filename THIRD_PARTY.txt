@@ -45,6 +45,9 @@ Pustaka konversi Word dan Excel
   fontTools (MIT) - https://github.com/fonttools/fonttools
   Python Fire (Apache License 2.0) dan termcolor (MIT), dipasang sebagai ketergantungan pdf2docx
 
+comtypes 1.5.0 (MIT) - https://github.com/enthought/comtypes
+  Hanya di Windows, untuk meminjam Microsoft Office yang terpasang saat membuat PDF dari Word, Excel, dan PowerPoint.
+
 Python dan Tkinter
   Lisensi: Python Software Foundation License
   https://www.python.org/
