@@ -19,7 +19,7 @@ from typing import Callable, Iterable, Optional
 import pymupdf
 
 APP_NAME = "PrimeDF"
-APP_VERSION = "0.4.0"
+APP_VERSION = "0.4.1"
 
 ProgressFn = Optional[Callable[[int, int, str], None]]
 

@@ -8,9 +8,11 @@ from __future__ import annotations
 from typing import Optional
 
 import tkinter as tk
+from tkinter import font as tkfont
 from tkinter import filedialog, ttk
 
 import pymupdf
+from PIL import Image, ImageTk
 
 import editing as E
 import forms as F
@@ -19,10 +21,11 @@ import stamps
 from bookmarks import BookmarkPanel
 from editmode import ContentEditor
 from formui import CropDialog, FieldEditor, HotSpots, LinkDialog, draw_hotspots, follow_link
-from panels import BRAND, BRAND_DEEP, DANGER, EDGE, INK, PAPER, SUNKEN, SURFACE, UI_FONT, tab_moves_focus
+from panels import BRAND, BRAND_DEEP, DANGER, EDGE, INK, PAPER, SUNKEN, SURFACE, UI_FONT, place_dialog, tab_moves_focus
 
 VIEW_BG = "#D7DED1"     # latar di sekitar halaman; halaman putih tetap jelas (garis tepi 3,1:1)
 SELECT_FILL = "#3F7A22"
+SELECT_RGBA = (63, 122, 34, 72)  # hijau tua tembus pandang; teks di bawahnya tetap terbaca
 HIT_COLOR = "#B35C00"
 
 IMAGE_TYPES = [("Gambar", "*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff"), ("Semua berkas", "*.*")]
@@ -31,8 +34,9 @@ TOOL_HINTS = {
     "tangan": "Tarik halaman untuk menggeser tampilan. Klik kolom formulir untuk mengisinya, klik tautan untuk membukanya.",
     "teks": "Tarik di atas teks untuk memilihnya. Ctrl+C menyalin; klik kanan untuk stabilo atau coret.",
     "objek": "Klik anotasi untuk memilihnya, tarik untuk memindah, klik ganda untuk mengubah teksnya, Delete untuk menghapus.",
-    "edit": "Klik teks untuk mengetik langsung, tarik untuk memindah. Klik gambar untuk memilih; Delete menghapus.",
-    "tambah_teks": "Klik di halaman untuk menaruh kotak teks baru.",
+    "edit": "Klik teks untuk mengetik, seret untuk memilih teks, seret pegangan di kiri atas blok untuk memindahnya. "
+            "Klik gambar untuk memilih; Delete menghapus.",
+    "tambah_teks": "Klik di halaman lalu langsung ketik. Format huruf ada di tab Format teks yang muncul.",
     "gambar": "Klik atau tarik kotak di halaman, lalu pilih berkas gambar (misalnya tanda tangan).",
     "tutup_putih": "Tarik kotak untuk menutup area dengan warna putih. Ini bukan redaksi.",
     "hapus_area": "Tarik kotak untuk menghapus isi area itu: teks, bagian gambar, dan garis di dalamnya.",
@@ -55,7 +59,11 @@ MARKUP_TOOL = {"stabilo": "highlight", "garis_bawah": "underline", "coret": "str
 TOOL_HINTS_NAMES = {"stabilo": "Stabilo", "garis_bawah": "Garis bawah", "coret": "Coret"}
 DRAG_RECT_TOOLS = {"tutup_putih", "kotak", "elips", "gambar", "hapus_area", "stempel", "tautan", "potong",
                    "ttd_digital"}
-CLICK_TOOLS = ("tangan", "teks")  # alat yang mengisi formulir dan membuka tautan saat diklik
+CLICK_TOOLS = ("tangan", "teks")
+DONE_NOTES = {"stabilo": "Stabilo ditambahkan.", "garis_bawah": "Garis bawah ditambahkan.", "coret": "Coretan ditambahkan.",
+              "kotak": "Kotak ditambahkan.", "elips": "Elips ditambahkan.", "garis": "Garis ditambahkan.",
+              "panah": "Panah ditambahkan.", "pena": "Coretan pena ditambahkan.", "catatan": "Catatan ditempel.",
+              "stempel": "Stempel ditempel.", "gambar": "Gambar disisipkan.", "tutup_putih": "Area ditutup putih."}  # alat yang mengisi formulir dan membuka tautan saat diklik
 ANNOT = pymupdf.PDF_PERM_ANNOTATE
 
 
@@ -69,7 +77,8 @@ def wheel_steps(e) -> int:
 class TextDialog(tk.Toplevel):
     """Dialog teks beberapa baris. Ctrl+Enter menyimpan, Esc membatalkan."""
 
-    def __init__(self, parent, title: str, label: str, initial: str = "", note: str = ""):
+    def __init__(self, parent, title: str, label: str, initial: str = "", note: str = "",
+                 near: Optional[tuple] = None):
         super().__init__(parent, background=PAPER)
         self.title(title)
         self.transient(parent.winfo_toplevel())
@@ -93,6 +102,7 @@ class TextDialog(tk.Toplevel):
         ttk.Button(btns, text="Simpan (Ctrl+Enter)", style="Accent.TButton", command=self._ok).pack(side="right", padx=6)
         self.bind("<Escape>", lambda e: self.destroy())
         self.bind("<Control-Return>", lambda e: self._ok())
+        place_dialog(self, near)
         self.grab_set()
         self.text.focus_set()
         self.text.tag_add("sel", "1.0", "end-1c")
@@ -101,6 +111,112 @@ class TextDialog(tk.Toplevel):
     def _ok(self):
         self.result = self.text.get("1.0", "end-1c")
         self.destroy()
+
+
+class AnnotTextEditor:
+    """Mengubah isi kotak teks (anotasi FreeText) langsung di halaman, tanpa jendela terpisah."""
+
+    def __init__(self, view):
+        self.v = view
+        self.widget: Optional[tk.Text] = None
+        self.item = None
+        self.target: Optional[tuple[int, int]] = None
+        self.original = ""
+
+    @property
+    def active(self) -> bool:
+        return self.widget is not None
+
+    def open(self, pno: int, xref: int):
+        v = self.v
+        self.commit()
+        page = v.doc[pno]
+        annot = page.load_annot(xref)
+        if annot is None:
+            return
+        text = annot.info.get("content", "") or ""
+        size = E._freetext_size(annot)
+        x0, y0, x1, y1 = v._to_canvas_rect(pno, annot.rect)
+        del annot, page
+        w = tk.Text(v.canvas, wrap="none", undo=True, background=SURFACE, foreground=INK, insertbackground=INK,
+                    relief="flat", highlightthickness=2, highlightbackground=BRAND_DEEP, highlightcolor=BRAND_DEEP,
+                    selectbackground=BRAND, selectforeground=INK, padx=2, pady=1,
+                    font=("Helvetica", -max(9, round(size * v.zoom))))
+        w.insert("1.0", text)
+        w.tag_add("sel", "1.0", "end-1c")
+        w.bind("<Escape>", lambda e: (self.cancel(), "break")[1])
+        w.bind("<Control-Return>", lambda e: (self.commit(), "break")[1])
+        w.bind("<KeyRelease>", lambda e: self._autosize())
+        w.bind("<FocusOut>", lambda e: v.after(10, self._commit_if_left))
+        self.widget, self.target, self.original = w, (pno, xref), text
+        self.min_w = max(x1 - x0 + 8, 120)
+        self.item = v.canvas.create_window(x0 - 3, y0 - 3, window=w, anchor="nw", width=self.min_w,
+                                           height=max(y1 - y0 + 8, 28), tags=("editor",))
+        self._autosize()
+        w.focus_set()
+        v.app.set_status("Mengubah kotak teks. Ctrl+Enter atau klik di luar kotak untuk menyimpan, Esc untuk batal. "
+                         "Kosongkan isinya untuk menghapus kotak.")
+
+    def _autosize(self):
+        w = self.widget
+        if w is None:
+            return
+        f = tkfont.Font(font=w.cget("font"))
+        lines = w.get("1.0", "end-1c").split("\n")
+        width = max(f.measure(line or " ") for line in lines) + 16
+        height = len(lines) * f.metrics("linespace") + 12
+        self.v.canvas.itemconfigure(self.item, width=max(self.min_w, width), height=height)
+
+    def _commit_if_left(self):
+        w = self.widget
+        if w is None:
+            return
+        try:
+            focus = w.focus_get()
+        except (KeyError, tk.TclError):
+            focus = None
+        if focus is not w:
+            self.commit()
+
+    def _close(self) -> str:
+        text = self.widget.get("1.0", "end-1c") if self.widget is not None else ""
+        if self.item is not None:
+            self.v.canvas.delete(self.item)
+        if self.widget is not None:
+            self.widget.destroy()
+        self.widget = self.item = None
+        return text
+
+    def cancel(self):
+        self._close()
+        self.target = None
+        self.v.canvas.focus_set()
+        self.v.app.set_status("Perubahan kotak teks dibatalkan.")
+
+    def commit(self):
+        if self.widget is None or self.target is None:
+            return
+        text = self._close()
+        (pno, xref), self.target = self.target, None
+        v = self.v
+        if text == self.original:
+            v.canvas.focus_set()
+            return
+        try:
+            with v.document.op("Ubah teks" if text.strip() else "Hapus kotak teks", need=ANNOT):
+                page = v.doc[pno]
+                annot = page.load_annot(xref)
+                if text.strip():
+                    E.edit_text_box(page, annot, text)
+                else:
+                    page.delete_annot(annot)
+        except Exception as ex:  # noqa: BLE001
+            v.app.report_error("Kotak teks tidak bisa diubah.", ex)
+            return
+        if not text.strip():
+            v.sel_annot = None
+        v.changed()
+        v.canvas.focus_set()
 
 
 class DocView(ttk.Frame):
@@ -131,6 +247,7 @@ class DocView(ttk.Frame):
         self.content = ContentEditor(self)
         self.hot = HotSpots(self)
         self.fields = FieldEditor(self)
+        self.annot_editor = AnnotTextEditor(self)
         self.click = None
         self._annot_page = None
         self.signed = signing.signed_count(document.doc)
@@ -286,6 +403,7 @@ class DocView(ttk.Frame):
     def refresh(self, relayout: bool = False, keep_page: Optional[int] = None):
         """Gambar ulang setelah dokumen berubah. relayout=True bila ukuran atau jumlah halaman berubah."""
         self.fields.commit()
+        self.annot_editor.commit()
         self._annot_page = None  # halaman yang masih dipegang membuat PyMuPDF memakai daftar tautan lama
         self.generation += 1
         self.words_cache.clear()
@@ -327,6 +445,7 @@ class DocView(ttk.Frame):
         # Kotak edit teks menempel di kanvas; terapkan dulu sebelum kanvas digambar ulang.
         self.content.commit()
         self.fields.commit()
+        self.annot_editor.commit()
         page = self.current_page if self.layout else 0
         offset = 0.0
         if self.layout and page < len(self.layout):
@@ -522,9 +641,12 @@ class DocView(ttk.Frame):
         visible = set(self._visible_pages())
         draw_hotspots(self, visible)
         if self.sel_pno is not None and self.sel_pno in visible:
-            for w in self.sel_words:
-                c.create_rectangle(*self._to_canvas_rect(self.sel_pno, w[:4]), outline="", fill=SELECT_FILL,
-                                   stipple="gray25", tags=("ov",))
+            self._sel_imgs = []
+            for r in self._selection_bands():
+                x0, y0, x1, y1 = (round(v) for v in self._to_canvas_rect(self.sel_pno, r))
+                img = self._tint(max(1, x1 - x0), max(1, y1 - y0))
+                self._sel_imgs.append(img)
+                c.create_image(x0, y0, image=img, anchor="nw", tags=("ov",))
         for i, (pno, r) in enumerate(self.find_hits):
             if pno in visible:
                 cur = i == self.find_index
@@ -539,6 +661,30 @@ class DocView(ttk.Frame):
         if self.app.tool.get() == "edit":
             self.content.draw(visible)
         c.tag_raise("editor")
+
+    def _selection_bands(self) -> list:
+        """Kata terpilih digabung per baris menjadi satu pita, termasuk spasi di antaranya,
+        seperti seleksi di pengolah kata."""
+        bands: dict = {}
+        order = []
+        for w in self.sel_words:
+            key = (w[5], w[6])
+            r = pymupdf.Rect(w[:4])
+            if key in bands:
+                bands[key] |= r
+            else:
+                bands[key] = r
+                order.append(key)
+        return [bands[k] for k in order]
+
+    def _tint(self, w: int, h: int):
+        """Kotak warna seleksi yang tembus pandang (Tk tidak punya isian transparan untuk kotak)."""
+        cache = self.__dict__.setdefault("_tint_cache", {})
+        if (w, h) not in cache:
+            if len(cache) > 300:
+                cache.clear()
+            cache[(w, h)] = ImageTk.PhotoImage(Image.new("RGBA", (w, h), SELECT_RGBA))
+        return cache[(w, h)]
 
     def _annot(self, ref) -> Optional[pymupdf.Annot]:
         pno, xref = ref
@@ -561,7 +707,22 @@ class DocView(ttk.Frame):
         if tool == "edit":
             self.content.press(e)
             return
+        if tool == "tambah_teks":
+            # Klik pertama di luar kotak yang sedang diketik hanya menempatkan teksnya.
+            if self.content.editor or self.annot_editor.active:
+                self.content.commit()
+                self.annot_editor.commit()
+                return "break"
+            cx, cy = self._event_xy(e)
+            pno = self._page_at(cx, cy)
+            if pno is not None:
+                if not self.document.allowed(pymupdf.PDF_PERM_MODIFY):
+                    self.app.set_status("Pembuat dokumen tidak mengizinkan mengubah isi halaman.")
+                    return "break"
+                self.content.open_new(pno, self._to_display(pno, cx, cy))
+            return "break"
         self.content.commit()
+        self.annot_editor.commit()
         self.fields.commit()
         self.canvas.focus_set()
         cx, cy = self._event_xy(e)
@@ -687,12 +848,13 @@ class DocView(ttk.Frame):
         rect = pymupdf.Rect(min(start.x, end.x), min(start.y, end.y), max(start.x, end.x), max(start.y, end.y))
         big_enough = rect.width * self.zoom > 6 and rect.height * self.zoom > 6
         page = self.doc[pno]
+        undo_before = (self.document.undo_name(), len(self.document._undo))
         try:
             if tool in MARKUP_TOOL:
                 if self.sel_words:
                     words = [w[:4] for w in self.sel_words]
                     with self.document.op(TOOL_HINTS_NAMES.get(tool, tool), need=ANNOT):
-                        E.add_markup(self.doc[pno], MARKUP_TOOL[tool], words)
+                        E.add_markup(self.doc[pno], MARKUP_TOOL[tool], words, self._markup_color(MARKUP_TOOL[tool]))
                     self.clear_selection(redraw=False)
                     self.changed()
             elif tool == "teks":
@@ -706,14 +868,8 @@ class DocView(ttk.Frame):
                     self.changed()
                 elif annot is not None:
                     self.app.set_status("Jenis anotasi ini tidak bisa dipindah. Hapus lalu buat ulang bila perlu.")
-            elif tool == "tambah_teks":
-                text = TextDialog(self, "Tambah teks", "Isi kotak teks:").result
-                if text and text.strip():
-                    with self.document.op("Tambah teks", need=ANNOT):
-                        E.add_text_box(self.doc[pno], start, text, self.app.font_size.get(), self.app.color.get())
-                    self.changed()
             elif tool == "catatan":
-                text = TextDialog(self, "Catatan", "Isi catatan:").result
+                text = TextDialog(self, "Catatan", "Isi catatan:", near=(e.x_root, e.y_root)).result
                 if text and text.strip():
                     with self.document.op("Tambah catatan", need=ANNOT):
                         E.add_note(self.doc[pno], start, text)
@@ -783,6 +939,9 @@ class DocView(ttk.Frame):
                 self.changed()
         except Exception as ex:  # noqa: BLE001
             self.app.report_error("Perubahan tidak bisa diterapkan.", ex)
+        else:
+            if (self.document.undo_name(), len(self.document._undo)) != undo_before and tool in DONE_NOTES:
+                self.app.set_status(f"{DONE_NOTES[tool]} Ctrl+Z untuk mengurungkan.")
         finally:
             self.pen_points = []
 
@@ -814,7 +973,13 @@ class DocView(ttk.Frame):
         if kind not in ("FreeText", "Text"):
             self.app.set_status(f"Isi {E.annot_label(annot)} tidak berupa teks.")
             return
-        new = TextDialog(self, "Ubah teks", "Isi teks:", annot.info.get("content", "")).result
+        if kind == "FreeText":
+            self.annot_editor.open(*self.sel_annot)
+            return
+        x0, y0, x1, y1 = self._to_canvas_rect(self.sel_annot[0], annot.rect)
+        near = (int(self.canvas.winfo_rootx() + x1 - self.canvas.canvasx(0)),
+                int(self.canvas.winfo_rooty() + y0 - self.canvas.canvasy(0)))
+        new = TextDialog(self, "Ubah catatan", "Isi catatan:", annot.info.get("content", ""), near=near).result
         if new is None:
             return
         pno, xref = self.sel_annot
@@ -868,8 +1033,20 @@ class DocView(ttk.Frame):
                 if annot is not None:
                     self.sel_annot = (pno, annot.xref)
                     self._draw_overlays()
-                    if annot.type[1] in ("FreeText", "Text"):
-                        menu.add_command(label="Ubah teks…", command=self.edit_selected_annot)
+                    kind = annot.type[1]
+                    if kind in ("FreeText", "Text"):
+                        menu.add_command(label="Ubah teks" if kind == "FreeText" else "Ubah catatan…",
+                                         command=self.edit_selected_annot)
+                    palette = self.app.color_palette(kind)
+                    if palette:
+                        sub = tk.Menu(menu, tearoff=0, background=SURFACE, foreground=INK, activebackground=BRAND,
+                                      activeforeground=INK, font=(UI_FONT, 10))
+                        for label, hexcolor in palette:
+                            sub.add_command(label=label, image=self.app._swatch(hexcolor), compound="left",
+                                            command=lambda c=hexcolor: self.recolor_selected(c))
+                        sub.add_separator()
+                        sub.add_command(label="Warna lain…", command=self._recolor_custom)
+                        menu.add_cascade(label="Warna", menu=sub)
                     menu.add_command(label=f"Hapus {E.annot_label(annot)} (Delete)",
                                      command=self.delete_selected_annot)
         if menu.index("end") is None:
@@ -903,9 +1080,36 @@ class DocView(ttk.Frame):
             return
         with self.document.op({"highlight": "Stabilo", "underline": "Garis bawah", "strikeout": "Coret"}[kind],
                               need=ANNOT):
-            E.add_markup(self.doc[self.sel_pno], kind, [w[:4] for w in self.sel_words])
+            E.add_markup(self.doc[self.sel_pno], kind, [w[:4] for w in self.sel_words], self._markup_color(kind))
         self.clear_selection(redraw=False)
         self.changed()
+
+    def _markup_color(self, kind: str) -> str:
+        return self.app.mark_color.get() if kind == "highlight" else self.app.color.get()
+
+    def recolor_selected(self, color: str, kinds: Optional[tuple] = None) -> bool:
+        """Ganti warna anotasi terpilih. kinds membatasi jenis yang diubah oleh tombol warna tertentu."""
+        annot = self._annot(self.sel_annot) if self.sel_annot else None
+        if annot is None or (kinds and annot.type[1] not in kinds):
+            return False
+        pno, xref = self.sel_annot
+        label = E.annot_label(annot)
+        del annot
+        with self.document.op("Ganti warna", need=ANNOT):
+            page = self.doc[pno]
+            done = E.set_annot_color(page, page.load_annot(xref), color)
+        if not done:
+            self.app.set_status(f"Warna {label} tidak bisa diganti.")
+            return False
+        self.changed()
+        self.app.set_status(f"Warna {label} diganti. Ctrl+Z untuk mengurungkan.")
+        return True
+
+    def _recolor_custom(self):
+        from tkinter import colorchooser
+        _rgb, c = colorchooser.askcolor(parent=self.winfo_toplevel(), title="Warna anotasi")
+        if c:
+            self.recolor_selected(c.lower())
 
     def changed(self, relayout: bool = False):
         self.refresh(relayout=relayout)

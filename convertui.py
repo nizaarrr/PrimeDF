@@ -8,7 +8,7 @@ import tkinter as tk
 from tkinter import ttk
 
 import core
-from panels import PAPER
+from panels import PAPER, place_dialog
 
 KINDS = {
     "word": ("Word (.docx)", "Paragraf, tabel, gambar, dan tautan disusun ulang agar bisa disunting."),
@@ -75,6 +75,7 @@ class ConvertDialog(tk.Toplevel):
         self.bind("<Escape>", lambda e: self.destroy())
         self.bind("<Return>", lambda e: self._ok())
         self._refresh()
+        place_dialog(self)
         self.grab_set()
         self.focus_set()
         self.wait_window()

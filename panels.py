@@ -119,6 +119,28 @@ def show_error(parent, title: str, err) -> None:
                          f"{os.path.join(log_dir(), 'galat.log')}", parent=parent)
 
 
+def place_dialog(win: tk.Toplevel, near: Optional[tuple] = None, size: Optional[tuple] = None) -> None:
+    """Tampilkan jendela di dekat titik near (koordinat layar) atau di tengah jendela utama.
+    Tanpa ini Windows menaruh setiap jendela baru di pojok kiri atas layar."""
+    try:
+        win.withdraw()
+        win.update_idletasks()
+        w, h = size or (win.winfo_reqwidth(), win.winfo_reqheight())
+        sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
+        if near is not None:
+            x, y = int(near[0]) + 12, int(near[1]) + 12
+        else:
+            parent = win.master.winfo_toplevel() if win.master is not None else win
+            x = parent.winfo_rootx() + (parent.winfo_width() - w) // 2
+            y = parent.winfo_rooty() + max(40, (parent.winfo_height() - h) // 3)
+        x = min(max(0, x), max(0, sw - w - 8))
+        y = min(max(0, y), max(0, sh - h - 48))
+        win.geometry(f"{w}x{h}+{x}+{y}" if size else f"+{x}+{y}")
+        win.deiconify()
+    except tk.TclError:
+        pass
+
+
 def tab_moves_focus(text_widget: tk.Text) -> None:
     """Tab di kotak teks berpindah ke kontrol berikutnya, bukan mengetik karakter tab."""
     def nxt(e):
@@ -705,6 +727,7 @@ class SplitDialog(tk.Toplevel):
         ttk.Button(btns, text="Pisahkan sekarang", style="Accent.TButton", command=self._ok).pack(side="right", padx=6)
         self.bind("<Escape>", lambda e: self.destroy())
         self.bind("<Return>", lambda e: self._ok())
+        place_dialog(self)
         self.grab_set()
         self.focus_set()
 
@@ -1359,8 +1382,8 @@ class AreaWindow(tk.Toplevel):
             self.temuan_by_page.setdefault(t.page, []).extend(t.rects)
         s = tab.app.scale
         self.title("Tandai area redaksi")
-        self.geometry(f"{min(int(940 * s), self.winfo_screenwidth() - 40)}x"
-                      f"{min(int(800 * s), self.winfo_screenheight() - 80)}")
+        self._size = (min(int(940 * s), self.winfo_screenwidth() - 40), min(int(800 * s), self.winfo_screenheight() - 80))
+        self.geometry(f"{self._size[0]}x{self._size[1]}")
         self.transient(tab.winfo_toplevel())
         self.pno = 0
         self.zoom = 1.0
@@ -1398,6 +1421,7 @@ class AreaWindow(tk.Toplevel):
         self.bind("<Next>", lambda e: self.go(1))
         self.bind("<Escape>", lambda e: self.close())
         self.protocol("WM_DELETE_WINDOW", self.close)
+        place_dialog(self, size=self._size)
         self.grab_set()
         self.focus_set()
 
@@ -1516,10 +1540,10 @@ class ToolWindow(tk.Toplevel):
         self.app = app
         self.title(f"{title} · {core.APP_NAME}")
         s = app.scale
-        self.geometry(f"{min(int(width * s), self.winfo_screenwidth() - 40)}x"
-                      f"{min(int(height * s), self.winfo_screenheight() - 80)}")
+        size = (min(int(width * s), self.winfo_screenwidth() - 40), min(int(height * s), self.winfo_screenheight() - 80))
         self.panel = panel_cls(self, app)
         self.panel.pack(fill="both", expand=True)
+        place_dialog(self, size=size)
         self.bind("<Escape>", lambda e: self.close())
         self.protocol("WM_DELETE_WINDOW", self.close)
 

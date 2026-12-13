@@ -85,6 +85,20 @@ class ContentEditor:
         x0, y0, x1, y1 = self._canvas_rect(self.sel_image[0], it.bbox)
         return {"nw": (x0, y0), "ne": (x1, y0), "sw": (x0, y1), "se": (x1, y1)}
 
+    def _grip_box(self) -> Optional[tuple]:
+        """Pegangan pindah di kiri atas blok teks yang sedang ditunjuk tetikus (koordinat kanvas)."""
+        if not self.hover or self.hover[1] != "text" or self.editor:
+            return None
+        pno, _kind, block = self.hover
+        x0, y0, _x1, _y1 = self._canvas_rect(pno, block.bbox)
+        g = 14 * self.v.app.scale
+        return x0 - g - 3, y0 - 2, x0 - 3, y0 - 2 + g
+
+    def _on_grip(self, cx, cy) -> bool:
+        g = self._grip_box()
+        # Sedikit kelonggaran ke kanan agar tetikus tidak "jatuh" di celah antara blok dan pegangan.
+        return bool(g) and g[0] - 2 <= cx <= g[2] + 4 and g[1] - 2 <= cy <= g[3] + 2
+
     def _handle_at(self, cx, cy) -> Optional[str]:
         r = 7 * self.v.app.scale
         for name, (hx, hy) in self._handles().items():
@@ -104,6 +118,15 @@ class ContentEditor:
             pno, _kind, obj = self.hover
             x0, y0, x1, y1 = self._canvas_rect(pno, obj.bbox)
             c.create_rectangle(x0 - 2, y0 - 2, x1 + 2, y1 + 2, outline=BRAND_DEEP, width=2, tags=("ov",))
+            g = self._grip_box()
+            if g:
+                c.create_rectangle(*g, fill=BRAND, outline=BRAND_DEEP, width=1, tags=("ov",))
+                gx, gy = (g[0] + g[2]) / 2, (g[1] + g[3]) / 2
+                d = (g[2] - g[0]) / 5
+                for ox in (-d, d):  # enam titik, tanda umum "seret untuk memindah"
+                    for oy in (-1.6 * d, 0, 1.6 * d):
+                        c.create_oval(gx + ox - 1.2, gy + oy - 1.2, gx + ox + 1.2, gy + oy + 1.2, fill=INK,
+                                      outline="", tags=("ov",))
         it = self._selected_item()
         if it is not None and self.sel_image[0] in visible:
             x0, y0, x1, y1 = self._canvas_rect(self.sel_image[0], it.bbox)
@@ -117,6 +140,9 @@ class ContentEditor:
         if self.drag or self.editor:
             return
         cx, cy = self.v._event_xy(e)
+        if self._on_grip(cx, cy):
+            self.v.canvas.configure(cursor="fleur")
+            return
         handle = self._handle_at(cx, cy)
         pno = self.v._page_at(cx, cy)
         hit = self._hit(pno, self.v._to_display(pno, cx, cy)) if pno is not None else None
@@ -139,6 +165,10 @@ class ContentEditor:
         if self.editor:
             self.commit()
         cx, cy = self.v._event_xy(e)
+        if self._on_grip(cx, cy):
+            pno, _kind, block = self.hover
+            self.drag = {"kind": "text", "pno": pno, "obj": block, "start": (cx, cy), "moved": False}
+            return
         handle = self._handle_at(cx, cy)
         if handle:
             it = self._selected_item()
@@ -157,7 +187,16 @@ class ContentEditor:
             self.v._draw_overlays()
             return
         kind, obj = hit
-        self.sel_image = (pno, obj.xref) if kind == "image" else None
+        if kind == "text":
+            # Seperti di Word: klik menaruh kursor, seret memilih teks. Blok dipindah lewat pegangannya.
+            self.sel_image = None
+            self.hover = None
+            self.open_editor(pno, obj, cx, cy)
+            if self.editor:
+                self.drag = {"kind": "select", "pno": pno, "anchor": self.editor["txt"].index("insert"),
+                             "start": (cx, cy), "moved": False}
+            return
+        self.sel_image = (pno, obj.xref)
         self.drag = {"kind": kind, "pno": pno, "obj": obj, "start": (cx, cy), "moved": False}
         self.v._draw_overlays()
         if kind == "image":
@@ -187,10 +226,30 @@ class ContentEditor:
         ny0 = fy - h if "n" in corner else fy
         return nx0, ny0, nx0 + w, ny0 + h
 
+    def _index_at(self, cx, cy) -> Optional[str]:
+        ed = self.editor
+        if not ed:
+            return None
+        wx, wy = self.v.canvas.coords(ed["win"])
+        bw = int(ed["txt"].cget("highlightthickness"))
+        return ed["txt"].index(f"@{int(cx - wx - bw)},{int(cy - wy - bw)}")
+
     def motion(self, e):
         if not self.drag:
             return
         cx, cy = self.v._event_xy(e)
+        if self.drag["kind"] == "select":
+            idx = self._index_at(cx, cy)
+            if idx is None:
+                return
+            txt, anchor = self.editor["txt"], self.drag["anchor"]
+            a, b = (anchor, idx) if txt.compare(anchor, "<=", idx) else (idx, anchor)
+            txt.tag_remove("sel", "1.0", "end")
+            if txt.compare(a, "<", b):
+                txt.tag_add("sel", a, b)
+            txt.mark_set("insert", idx)
+            self.drag["moved"] = True
+            return
         sx, sy = self.drag["start"]
         if not self.drag["moved"] and abs(cx - sx) + abs(cy - sy) < 6:
             return
@@ -209,6 +268,10 @@ class ContentEditor:
             self.temp = None
         d, self.drag = self.drag, None
         if not d:
+            return
+        if d["kind"] == "select":
+            if self.editor:
+                self._on_state(self.editor["txt"])
             return
         cx, cy = self.v._event_xy(e)
         pno, obj = d["pno"], d["obj"]
@@ -244,7 +307,21 @@ class ContentEditor:
         note = "" if "(pengganti)" not in choice.label else " Huruf aslinya tidak tersedia di komputer ini."
         self.v.app.set_status(f"{prefix}. Huruf: {choice.label}.{note}")
 
-    def open_editor(self, pno: int, block: E.TextBlock, cx: float, cy: float):
+    def open_new(self, pno: int, disp) -> None:
+        """"Tambah teks": kotak ketik kosong langsung di titik klik, dengan format seperti mode Edit."""
+        v = self.v
+        if not v.app.fonts_ready:
+            v.app.set_status("Menyiapkan daftar huruf di komputer ini (hanya sekali)…")
+            v.update_idletasks()
+        E.font_index()
+        v.app.fonts_ready = True
+        page = v.doc[pno]
+        block = E.new_text_block(page, disp, size=v.app.font_size.get(), color=v.app.text_color.get())
+        del page
+        x0, y0, _x1, _y1 = self._canvas_rect(pno, block.bbox)
+        self.open_editor(pno, block, x0 + 1, y0 + 1, new=True)
+
+    def open_editor(self, pno: int, block: E.TextBlock, cx: float, cy: float, new: bool = False):
         v = self.v
         if not self.v.app.fonts_ready:
             v.app.set_status("Menyiapkan daftar huruf di komputer ini (hanya sekali)…")
@@ -259,7 +336,7 @@ class ContentEditor:
         height = (y1 - y0) + 2 * pad + 4
         win = v.canvas.create_window(x0 - pad, y0 - pad, window=txt, anchor="nw", width=width, height=height,
                                      tags=("editor",))
-        self.editor = {"pno": pno, "block": block, "txt": txt, "win": win, "min_h": height}
+        self.editor = {"pno": pno, "block": block, "txt": txt, "win": win, "min_h": height, "new": new}
         txt.bind("<Escape>", lambda e: (self.cancel(), "break")[1])
         txt.bind("<Control-Return>", lambda e: (self.commit(), "break")[1])
         # Pintasan seperti Word.
@@ -273,15 +350,23 @@ class ContentEditor:
                 txt.bind(f"<Control-{key.upper()}>", lambda e, fn=fn: (txt.format(fn), "break")[1])
         for key, align in (("l", 0), ("e", 1), ("r", 2), ("j", 3)):
             txt.bind(f"<Control-{key}>", lambda e, a=align: (txt.set_align(a), "break")[1])
+        # Kotak harus sudah tertata sebelum posisi klik diterjemahkan ke posisi huruf; tanpa ini Tk
+        # menaruh kursor di baris pertama.
         v.update_idletasks()
-        txt.mark_set("insert", txt.index(f"@{int(cx - x0)},{int(cy - y0)}"))
+        txt.update_idletasks()
+        idx = self._index_at(cx, cy)
+        txt.mark_set("insert", idx or "end-1c")
         txt.focus_set()
         self._autosize()
         bar = getattr(v.app, "format_bar", None)
         if bar is not None:
             bar.attach(txt)
-        v.app.set_status("Mengedit teks. Format huruf ada di tab Format teks. "
-                         "Ctrl+Enter atau klik di luar kotak untuk menerapkan, Esc untuk batal.")
+        if new:
+            v.app.set_status("Ketik teks baru. Format huruf ada di tab Format teks. Ctrl+Enter atau klik di luar "
+                             "kotak untuk menempatkannya, Esc untuk batal.")
+        else:
+            v.app.set_status("Mengedit teks. Format huruf ada di tab Format teks. "
+                             "Ctrl+Enter atau klik di luar kotak untuk menerapkan, Esc untuk batal.")
 
     def _on_state(self, txt):
         self._autosize()
@@ -325,6 +410,9 @@ class ContentEditor:
         txt, block = ed["txt"], ed["block"]
         paras, lineheight = txt.paras(), txt.lineheight
         self._close_editor()
+        if ed.get("new"):
+            self._commit_new(ed, paras, lineheight)
+            return
         same_lh = abs(lineheight - (block.lineheight or 1.2)) < 1e-6
         if paras == block.paras and same_lh:
             self.v.app.set_status("Tidak ada perubahan teks.")
@@ -340,6 +428,23 @@ class ContentEditor:
             self.v.app.report_error("Teks tidak bisa diterapkan.", ex)
         self.v.changed()
         self.v.canvas.focus_set()
+
+    def _commit_new(self, ed: dict, paras: list, lineheight: float):
+        v = self.v
+        if not any(p.text.strip() for p in paras):
+            v.app.set_status("Kotak teks kosong, tidak ada yang ditambahkan.")
+            v._draw_overlays()
+            v.canvas.focus_set()
+            return
+        block = replace(ed["block"], lineheight=lineheight)
+        try:
+            with v.document.op("Tambah teks"):
+                choice = E.insert_text_block(v.doc[ed["pno"]], block, paras)
+            self._note_font(choice, "Teks ditambahkan. Untuk mengubahnya lagi, pakai alat Edit")
+        except Exception as ex:  # noqa: BLE001
+            v.app.report_error("Teks tidak bisa ditambahkan.", ex)
+        v.changed()
+        v.canvas.focus_set()
 
     def delete_selected(self):
         it = self._selected_item()

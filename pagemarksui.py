@@ -9,7 +9,7 @@ from typing import Optional
 import core
 import pagemarks as M
 from icons import Tooltip
-from panels import PAPER, SUNKEN
+from panels import PAPER, SUNKEN, place_dialog
 
 IMAGE_TYPES = [("Gambar", "*.png *.jpg *.jpeg *.bmp"), ("Semua berkas", "*.*")]
 
@@ -67,6 +67,7 @@ class PageMarksDialog(tk.Toplevel):
         ttk.Button(btns, text="Terapkan", style="Accent.TButton", command=self._apply).pack(side="right", padx=6)
         self.bind("<Escape>", lambda e: self.destroy())
         self._schedule()
+        place_dialog(self)
         self.grab_set()
         self.focus_set()
 

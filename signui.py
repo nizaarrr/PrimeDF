@@ -10,7 +10,7 @@ from tkinter import filedialog, messagebox, ttk
 
 import core
 import signing as S
-from panels import EDGE, HEADING, INK, PAPER, PDF_TYPES, SURFACE, UI_FONT, log_dir
+from panels import EDGE, HEADING, INK, PAPER, PDF_TYPES, SURFACE, UI_FONT, log_dir, place_dialog
 
 OK_FG = HEADING        # 7,2:1 di atas latar
 WARN_FG = "#8A4600"    # 6,7:1
@@ -65,6 +65,7 @@ class _Dialog(tk.Toplevel):
         ttk.Button(b, text=ok_text, style="Accent.TButton", command=self._ok).pack(side="right", padx=6)
 
     def run(self, focus=None):
+        place_dialog(self)
         self.grab_set()
         (focus or self).focus_set()
         self.wait_window()

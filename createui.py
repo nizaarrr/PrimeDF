@@ -8,7 +8,7 @@ import tkinter as tk
 from tkinter import filedialog, ttk
 
 import create as C
-from panels import INK, PAPER, SURFACE, UI_FONT
+from panels import INK, PAPER, SURFACE, UI_FONT, place_dialog
 
 FILE_TYPES = [("Semua yang didukung", "*.pdf *.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp *.doc *.docx *.rtf "
                                       "*.odt *.xls *.xlsx *.xlsm *.ods *.csv *.ppt *.pptx *.odp"),
@@ -74,6 +74,7 @@ class CreatePdfDialog(tk.Toplevel):
         self.bind("<Escape>", lambda e: self._cancel())
         for p in initial or []:
             self._append(p)
+        place_dialog(self)
         self.grab_set()
         self.focus_set()
         self.wait_window()

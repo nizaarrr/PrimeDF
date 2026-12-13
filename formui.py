@@ -12,7 +12,7 @@ import pymupdf
 import core
 import editing as E
 import forms as F
-from panels import BRAND, BRAND_DEEP, EDGE, INK, PAPER, SURFACE, UI_FONT
+from panels import BRAND, BRAND_DEEP, EDGE, INK, PAPER, SURFACE, UI_FONT, place_dialog
 
 FIELD_LINE = "#3F7A22"
 LINK_LINE = "#1F5FA8"
@@ -329,6 +329,7 @@ class LinkDialog(tk.Toplevel):
         self.bind("<Escape>", lambda e: self.destroy())
         self.bind("<Return>", lambda e: self._ok())
         self._sync()
+        place_dialog(self)
         self.grab_set()
         self.inputs[self.kind.get()].focus_set()
         self.wait_window()
@@ -408,6 +409,7 @@ class CropDialog(tk.Toplevel):
         self.bind("<Escape>", lambda e: self.destroy())
         self.bind("<Return>", lambda e: self._ok())
         self._sync()
+        place_dialog(self)
         self.grab_set()
         self.focus_set()
         self.wait_window()

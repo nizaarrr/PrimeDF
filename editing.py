@@ -265,7 +265,12 @@ def edit_text_box(page: pymupdf.Page, annot: pymupdf.Annot, text: str, fontsize:
 
 
 def _freetext_size(annot: pymupdf.Annot) -> float:
-    m = re.search(r"([\d.]+)\s+Tf", annot.info.get("da", "") or "")
+    # annot.info tidak memuat DA; baca langsung dari objek anotasinya.
+    try:
+        da = annot.parent.parent.xref_get_key(annot.xref, "DA")[1]
+    except Exception:  # noqa: BLE001
+        da = ""
+    m = re.search(r"([\d.]+)\s+Tf", da or "")
     try:
         return float(m.group(1)) if m else 12.0
     except ValueError:
@@ -331,8 +336,23 @@ def add_note(page: pymupdf.Page, display_point, text: str, color="#F5C518") -> p
 MARKUP_KINDS = ("highlight", "underline", "strikeout")
 
 
+def merge_line_rects(word_rects: list) -> list:
+    """Gabungkan kotak kata yang sebaris menjadi satu kotak, termasuk spasi di antaranya, agar
+    stabilo, garis bawah, dan coretan tampak menyambung seperti di Acrobat atau Word."""
+    out: list = []
+    for r in (pymupdf.Rect(x) for x in word_rects):
+        if out:
+            last = out[-1]
+            overlap = min(last.y1, r.y1) - max(last.y0, r.y0)
+            if overlap > 0.5 * min(last.height, r.height) and 0 <= r.x0 - last.x1 < 1.5 * max(last.height, r.height):
+                out[-1] = last | r
+                continue
+        out.append(r)
+    return out
+
+
 def add_markup(page: pymupdf.Page, kind: str, word_rects: list, color=None) -> Optional[pymupdf.Annot]:
-    rects = [pymupdf.Rect(r) for r in word_rects]
+    rects = merge_line_rects(word_rects)
     if not rects:
         return None
     fn = {"highlight": page.add_highlight_annot, "underline": page.add_underline_annot,
@@ -342,6 +362,20 @@ def add_markup(page: pymupdf.Page, kind: str, word_rects: list, color=None) -> O
         annot.set_colors(stroke=_rgb(color) if color is not None else HIGHLIGHT_YELLOW)
     annot.update()
     return annot
+
+
+def set_annot_color(page: pymupdf.Page, annot: pymupdf.Annot, color) -> bool:
+    """Ganti warna anotasi. Stempel dan jenis lain tanpa warna garis tidak diubah (False)."""
+    kind = annot.type[1]
+    rgb = _rgb(color)
+    if kind == "FreeText":
+        annot.update(fontsize=_freetext_size(annot), text_color=rgb)
+        return True
+    if kind in ("Stamp", "Widget", "Link", "Popup", "FileAttachment", "Redact"):
+        return False
+    annot.set_colors(stroke=rgb)
+    annot.update()
+    return True
 
 
 def annot_at(page: pymupdf.Page, page_point, tolerance: float = 3) -> Optional[pymupdf.Annot]:
@@ -1096,6 +1130,53 @@ def write_rich_block(page: pymupdf.Page, rect, paras: list, block: TextBlock) ->
     return main
 
 
+def default_font() -> str:
+    """Huruf untuk teks baru: Arial bila terpasang (selalu ada di Windows), selain itu Helvetica."""
+    for name in ("Arial", "Liberation Sans", "Helvetica"):
+        if (family_key(name), False, False) in font_index():
+            return name
+    return "Helvetica"
+
+
+def new_text_block(page: pymupdf.Page, display_point, size: float = 12, color: str = "#000000",
+                   font: Optional[str] = None) -> TextBlock:
+    """Blok kosong untuk "Tambah teks". Lebarnya dari titik klik sampai dekat tepi kanan halaman
+    (paling lebar 360 poin), sehingga teks panjang terbungkus seperti paragraf biasa."""
+    pt = pymupdf.Point(display_point)
+    right = min(page.rect.x1 - 24, pt.x + 360)
+    if right - pt.x < 80:
+        right = min(page.rect.x1, pt.x + 80)
+    disp = pymupdf.Rect(pt.x, pt.y, right, pt.y + size * 1.3)
+    return TextBlock(bbox=to_page_rect(page, disp), text="", size=float(size), color=_rgb(color), font=font or default_font(),
+                     bold=False, italic=False, lineheight=1.2, align=0, line_rects=[])
+
+
+def insert_text_block(page: pymupdf.Page, block: TextBlock, paras: list) -> Optional[FontChoice]:
+    """Tulis blok baru dari "Tambah teks". Teks ditulis tegak menurut tampilan, juga di halaman yang
+    diputar, dan tidak ada isi halaman yang dihapus."""
+    if not any(p.text.strip() for p in paras):
+        return None
+    while paras and not paras[-1].text.strip():
+        paras = paras[:-1]
+    arch, faces, mapping, choices = _font_faces(page, block, paras)
+    css = faces + " body{margin:0} p{margin:0;white-space:pre-wrap}"
+    text = _html(paras, mapping, block)
+    disp = to_display_rect(page, block.bbox)
+    _first, used = _measure_html(disp.width, text, css, arch)
+    box = pymupdf.Rect(disp.x0, disp.y0, disp.x1 + 2, disp.y0 + used + 2)
+    for _ in range(20):
+        spare, _scale = page.insert_htmlbox(to_page_rect(page, box), text, css=css, archive=arch, scale_low=1,
+                                            rotate=page.rotation)
+        if spare >= 0:
+            break
+        box.y1 += block.size * 2
+    else:
+        raise ValueError("Teks terlalu panjang untuk ditempatkan di halaman.")
+    main = choices.get((block.font, block.bold, block.italic)) or next(iter(choices.values()))
+    main.embedded_new = True
+    return main
+
+
 def replace_text_block(page: pymupdf.Page, block: TextBlock, new_text: Optional[str] = None,
                        new_display_rect=None, paras: Optional[list] = None) -> Optional[FontChoice]:
     """Ganti isi blok (atau pindahkan blok bila new_display_rect diberikan). Tanpa paras, paragraf
@@ -1303,7 +1384,9 @@ def move_page(doc: pymupdf.Document, pno: int, to: int) -> None:
     """Pindahkan halaman pno sehingga menempati posisi `to` (indeks mulai 0)."""
     if pno == to:
         return
-    doc.move_page(pno, to if to < pno else to + 1)
+    target = to if to < pno else to + 1  # PyMuPDF menyisipkan sebelum nomor tujuan
+    # Ke posisi terakhir harus -1; nomor sama dengan jumlah halaman ditolak PyMuPDF.
+    doc.move_page(pno, -1 if target >= doc.page_count else target)
 
 
 def extract_pages(doc: pymupdf.Document, pnos, out_path: str) -> int:

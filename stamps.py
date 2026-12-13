@@ -15,7 +15,7 @@ import pymupdf
 from PIL import Image
 
 import core
-from panels import PAPER, SUNKEN, log_dir
+from panels import PAPER, SUNKEN, log_dir, place_dialog
 
 PRESETS = [
     {"type": "text", "text": "DISETUJUI", "color": "#1E7B34"},
@@ -187,6 +187,7 @@ class TextStampDialog(tk.Toplevel):
         self.bind("<Escape>", lambda ev: self.destroy())
         self._preview()
         e.focus_set()
+        place_dialog(self)
         self.grab_set()
         self.wait_window()
 

@@ -16,6 +16,7 @@ from typing import Optional
 
 import tkinter as tk
 from tkinter import colorchooser, filedialog, messagebox, simpledialog, ttk
+from PIL import Image, ImageTk
 
 import pymupdf
 
@@ -32,9 +33,9 @@ from convertui import ConvertDialog, open_external
 from createui import CreatePdfDialog
 from pagemarksui import PageMarksDialog
 from formatbar import FormatBar
-from icons import Tooltip, ttk_image
+from icons import Tooltip, icon_bar, ttk_image
 from tabbar import DocTabBar
-from panels import (BRAND, BRAND_DEEP, BRAND_HOVER, BRAND_PRESS, BRAND_TINT, EDGE, INK, IS_WIN, MUTED,
+from panels import (BRAND, BRAND_DEEP, BRAND_HOVER, BRAND_PRESS, BRAND_TINT, EDGE, INK, IS_WIN, MUTED, place_dialog,
                     PAPER, SUNKEN, SURFACE, UI_FONT, AboutTab, CompressTab, OcrTab, PagesTab, RedactTab,
                     Styler, ToolWindow, Worker, ask_password, log_dir, log_error, open_in_explorer,
                     same_file, section_title, show_error)
@@ -61,6 +62,14 @@ def save_recent(items: list[str]) -> None:
             json.dump(items[:MAX_RECENT], f, ensure_ascii=False, indent=1)
     except OSError:
         pass
+
+
+MARK_COLORS = [("Kuning", "#ffe14d"), ("Hijau", "#8ee38a"), ("Biru muda", "#80d8ff"), ("Merah muda", "#ff9fd1"),
+               ("Oranye", "#ffb54d")]
+LINE_COLORS = [("Merah", "#c0392b"), ("Biru", "#1f5fa8"), ("Hijau", "#2e7d32"), ("Hitam", "#000000"),
+               ("Oranye", "#d35400")]
+TEXT_COLORS = [("Hitam", "#000000"), ("Biru", "#0066cc"), ("Merah", "#c00000"), ("Hijau", "#00803c"),
+               ("Abu-abu", "#595959")]
 
 
 class RangeDialog(tk.Toplevel):
@@ -105,6 +114,7 @@ class RangeDialog(tk.Toplevel):
                    command=self._ok).pack(side="right", padx=6)
         self.bind("<Escape>", lambda e: self.destroy())
         self.bind("<Return>", lambda e: self._ok())
+        place_dialog(self)
         self.grab_set()
         entry.focus_set()
         entry.select_range(0, "end")
@@ -148,6 +158,7 @@ class ChoiceDialog(tk.Toplevel):
         ttk.Button(btns, text="Lanjut, pilih lokasi simpan…", style="Accent.TButton",
                    command=self._ok).pack(side="right", padx=6)
         self.bind("<Escape>", lambda e: self.destroy())
+        place_dialog(self)
         self.grab_set()
         self.focus_set()
         self.wait_window()
@@ -186,7 +197,9 @@ class App:
 
         self.worker = Worker(self.root)
         self.tool = tk.StringVar(value="teks")
-        self.color = tk.StringVar(value="#C0392B")
+        self.color = tk.StringVar(value="#C0392B")       # garis bawah, coret, bentuk, pena
+        self.mark_color = tk.StringVar(value="#FFE14D")  # stabilo
+        self.text_color = tk.StringVar(value="#000000")  # teks baru
         self.stamp_item: Optional[dict] = None
         self.font_size = tk.IntVar(value=12)
         self.stroke = tk.DoubleVar(value=1.5)
@@ -349,21 +362,63 @@ class App:
         self.doc_widgets.append(b)
         return b
 
-    def _style_controls(self, parent, with_font: bool):
-        g = self._group(parent, "Gaya")
-        self._swatches = getattr(self, "_swatches", [])
-        sw = tk.Label(g, width=3, background=self.color.get(), relief="solid", borderwidth=1)
-        sw.pack(side="left", padx=(4, 2), pady=4)
-        self._swatches.append(sw)
-        self._btn(g, "Warna", self.pick_color, needs_doc=False, icon="color", tip="Pilih warna")
-        # Tab Edit hanya butuh ukuran huruf (untuk Tambah teks); tab Ulas hanya butuh tebal garis.
-        if with_font:
-            ttk.Label(g, text="Ukuran huruf", style="Ribbon.TLabel").pack(side="left", padx=(8, 2))
-            ttk.Spinbox(g, from_=6, to=72, textvariable=self.font_size, width=4).pack(side="left", padx=(0, 4))
-        else:
-            ttk.Label(g, text="Tebal garis", style="Ribbon.TLabel").pack(side="left", padx=(8, 2))
-            ttk.Spinbox(g, from_=0.5, to=12, increment=0.5, textvariable=self.stroke,
-                        width=4).pack(side="left", padx=(0, 4))
+    def _swatch(self, hexcolor: str):
+        """Kotak warna kecil untuk menu pilihan warna."""
+        cache = self.__dict__.setdefault("_swatch_cache", {})
+        if hexcolor not in cache:
+            px = int(14 * self.scale)
+            img = Image.new("RGB", (px, px), hexcolor)
+            for i in range(px):  # tepi tipis agar warna terang tetap terlihat batasnya
+                for xy in ((i, 0), (i, px - 1), (0, i), (px - 1, i)):
+                    img.putpixel(xy, (126, 138, 126))
+            cache[hexcolor] = ImageTk.PhotoImage(img)
+        return cache[hexcolor]
+
+    @staticmethod
+    def color_palette(kind: str):
+        """Pilihan warna yang cocok untuk jenis anotasi, atau None bila warnanya tidak bisa diganti."""
+        if kind == "Highlight":
+            return MARK_COLORS
+        if kind == "FreeText":
+            return TEXT_COLORS
+        if kind in ("Underline", "StrikeOut", "Squiggly", "Square", "Circle", "Line", "PolyLine", "Polygon", "Ink",
+                    "Text"):
+            return LINE_COLORS
+        return None
+
+    def _color_menu(self, parent, text: str, var: tk.StringVar, palette, icon: str, tip: str, kinds: tuple):
+        """Tombol warna dengan pilihan siap pakai. Memilih warna juga mengganti warna anotasi terpilih
+        yang jenisnya cocok (kinds)."""
+        btn = ttk.Menubutton(parent, text=text, style="Rib.TMenubutton")
+        menu = tk.Menu(btn, tearoff=0, background=SURFACE, foreground=INK, activebackground=BRAND,
+                       activeforeground=INK, font=(UI_FONT, 10))
+
+        def show():
+            img = icon_bar(icon, 24 * self.scale, var.get())
+            if img:
+                btn.configure(image=img, compound="top")
+
+        def choose(c: Optional[str]):
+            if c is None:
+                _rgb, c = colorchooser.askcolor(var.get(), parent=self.root, title=text)
+                if not c:
+                    return
+            var.set(c.lower())
+            show()
+            v = self.view
+            if v is not None and v.sel_annot:
+                v.recolor_selected(var.get(), kinds)
+
+        for label, hexcolor in palette:
+            menu.add_command(label=label, image=self._swatch(hexcolor), compound="left",
+                             command=lambda c=hexcolor: choose(c))
+        menu.add_separator()
+        menu.add_command(label="Warna lain…", command=lambda: choose(None))
+        btn.configure(menu=menu)
+        show()
+        btn.pack(side="left", padx=1, fill="y")
+        Tooltip(btn, tip)
+        return btn
 
     def _build_ribbon(self):
         rb = ttk.Notebook(self.root, style="Ribbon.TNotebook")
@@ -437,13 +492,19 @@ class App:
                   tip="Ubah isi anotasi terpilih")
         self._btn(g, "Hapus", lambda: self._view_do(lambda v: v.delete_selected_annot()), icon="delete",
                   tip="Hapus anotasi terpilih (Delete)")
-        self._style_controls(t, with_font=True)
+        g = self._group(t, "Teks baru")
+        ttk.Label(g, text="Ukuran", style="Ribbon.TLabel").pack(side="left", padx=(4, 2))
+        ttk.Spinbox(g, from_=6, to=72, textvariable=self.font_size, width=4).pack(side="left", padx=(0, 4))
+        self._color_menu(g, "Warna huruf", self.text_color, TEXT_COLORS, "text_color",
+                         "Warna huruf untuk teks baru dan kotak teks terpilih", ("FreeText",))
 
         t = tab("Ulas")
         g = self._group(t, "Tandai teks")
         self._tool(g, "Stabilo", "stabilo", icon="highlight")
         self._tool(g, "Garis bawah", "garis_bawah", icon="underline", only=True)
         self._tool(g, "Coret", "coret", icon="strike", only=True)
+        self._color_menu(g, "Warna stabilo", self.mark_color, MARK_COLORS, "highlight",
+                         "Warna stabilo baru dan stabilo terpilih", ("Highlight",))
         g = self._group(t, "Komentar")
         self._tool(g, "Catatan", "catatan", icon="note", tip="Tempel catatan di halaman")
         g = self._group(t, "Stempel")
@@ -462,7 +523,14 @@ class App:
         for text, val, ic in (("Kotak", "kotak", "rect"), ("Elips", "elips", "ellipse"), ("Garis", "garis", "line"),
                               ("Panah", "panah", "arrow"), ("Pena bebas", "pena", "pen")):
             self._tool(g, text, val, icon=ic, only=True)
-        self._style_controls(t, with_font=False)
+        g = self._group(t, "Gaya")
+        self._color_menu(g, "Warna", self.color, LINE_COLORS, "color",
+                         "Warna garis bawah, coret, catatan, bentuk, dan pena, baru maupun yang terpilih",
+                         ("Underline", "StrikeOut", "Squiggly", "Square", "Circle", "Line", "PolyLine", "Polygon",
+                          "Ink", "Text"))
+        ttk.Label(g, text="Tebal garis", style="Ribbon.TLabel").pack(side="left", padx=(8, 2))
+        ttk.Spinbox(g, from_=0.5, to=12, increment=0.5, textvariable=self.stroke,
+                    width=4).pack(side="left", padx=(0, 4))
 
         t = tab("Formulir")
         g = self._group(t, "Isi formulir")
@@ -836,13 +904,6 @@ class App:
             idx = (self.tabs.index(self.tabs.select()) + step) % len(self.views)
             self.tabs.select(idx)
 
-    def pick_color(self):
-        rgb, hexcolor = colorchooser.askcolor(self.color.get(), parent=self.root, title="Pilih warna")
-        if hexcolor:
-            self.color.set(hexcolor)
-            for sw in getattr(self, "_swatches", []):
-                sw.configure(background=hexcolor)
-
     def open_dialog(self):
         paths = filedialog.askopenfilenames(parent=self.root, title="Buka PDF", filetypes=PDF_TYPES)
         for p in paths:
@@ -1068,6 +1129,10 @@ class App:
                     with v.document.op("Pindah halaman", need=pymupdf.PDF_PERM_ASSEMBLE):
                         E.move_page(doc, cur, to)
                     v.refresh(relayout=True, keep_page=to)
+                    self.set_status(f"Halaman {cur + 1} dipindah ke posisi {to + 1}.")
+                else:
+                    self.set_status("Halaman ini sudah di posisi pertama." if to < 0 else
+                                    "Halaman ini sudah di posisi terakhir.")
             elif kind == "blank":
                 with v.document.op("Halaman kosong", need=pymupdf.PDF_PERM_ASSEMBLE):
                     E.insert_blank(doc, cur + 1, like=cur)

@@ -7,7 +7,7 @@ from tkinter import ttk
 
 import pymupdf
 
-from panels import PAPER
+from panels import PAPER, place_dialog
 
 CHOICES = (
     ("print", pymupdf.PDF_PERM_PRINT | pymupdf.PDF_PERM_PRINT_HQ, "Mencetak"),
@@ -80,6 +80,7 @@ class ProtectDialog(tk.Toplevel):
             side="right", padx=6)
         self.bind("<Escape>", lambda e: self.destroy())
         self._sync()
+        place_dialog(self)
         self.grab_set()
         self.focus_set()
         self.wait_window()
