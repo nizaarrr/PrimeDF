@@ -1,0 +1,50 @@
+Komponen pihak ketiga yang dipakai PrimeDF
+
+PyMuPDF dan MuPDF
+  Hak cipta Artifex Software, Inc.
+  Lisensi: GNU Affero General Public License v3.0 (AGPL-3.0)
+  https://github.com/pymupdf/PyMuPDF
+  Catatan: aplikasi ini dibagikan bersama seluruh kode sumbernya (app.py, core.py),
+  sehingga memenuhi ketentuan AGPL untuk pemakaian dan pembagian nonkomersial.
+
+Tesseract OCR (tertanam di dalam MuPDF) dan data bahasa tessdata (ind, eng)
+  Hak cipta Google dan kontributor Tesseract
+  Lisensi: Apache License 2.0
+  https://github.com/tesseract-ocr/tesseract
+  https://github.com/tesseract-ocr/tessdata_fast
+
+Fluent UI System Icons (folder icons)
+  Hak cipta (c) 2020 Microsoft Corporation
+  Lisensi: MIT
+  https://github.com/microsoft/fluentui-system-icons
+  Ikon dirender dari paket @fluentui/svg-icons 1.1.347 menjadi PNG tanpa perubahan bentuk.
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+  associated documentation files (the "Software"), to deal in the Software without restriction, including
+  without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the
+  following conditions: The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+  ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR
+  A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR
+  ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Pillow
+  Hak cipta Jeffrey A. Clark dan kontributor
+  Lisensi: HPND (MIT-CMU)
+  https://github.com/python-pillow/Pillow
+
+Pustaka konversi Word dan Excel
+  pdf2docx 0.5.13 (MIT) - https://github.com/ArtifexSoftware/pdf2docx
+  python-docx (MIT) - https://github.com/python-openxml/python-docx
+  openpyxl (MIT) - https://foss.heptapod.net/openpyxl/openpyxl
+  OpenCV / opencv-python-headless (Apache License 2.0) - https://github.com/opencv/opencv-python
+  NumPy (BSD 3-Clause) - https://numpy.org
+  lxml (BSD 3-Clause) - https://lxml.de
+  fontTools (MIT) - https://github.com/fonttools/fonttools
+  Python Fire (Apache License 2.0) dan termcolor (MIT), dipasang sebagai ketergantungan pdf2docx
+
+Python dan Tkinter
+  Lisensi: Python Software Foundation License
+  https://www.python.org/

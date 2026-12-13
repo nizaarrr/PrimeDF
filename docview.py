@@ -1,0 +1,807 @@
+"""
+Penampil dan editor satu dokumen PDF: gulir halaman bersambung, zoom, panel
+gambar mini, pencarian, seleksi teks, serta alat edit dan anotasi.
+"""
+
+from __future__ import annotations
+
+from typing import Optional
+
+import tkinter as tk
+from tkinter import filedialog, ttk
+
+import pymupdf
+
+import editing as E
+from editmode import ContentEditor
+from panels import BRAND, BRAND_DEEP, DANGER, EDGE, INK, PAPER, SUNKEN, SURFACE, UI_FONT, tab_moves_focus
+
+VIEW_BG = "#D7DED1"     # latar di sekitar halaman; halaman putih tetap jelas (garis tepi 3,1:1)
+SELECT_FILL = "#3F7A22"
+HIT_COLOR = "#B35C00"
+
+IMAGE_TYPES = [("Gambar", "*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff"), ("Semua berkas", "*.*")]
+
+TOOL_HINTS = {
+    "tangan": "Tarik halaman untuk menggeser tampilan.",
+    "teks": "Tarik di atas teks untuk memilihnya. Ctrl+C menyalin; klik kanan untuk stabilo atau coret.",
+    "objek": "Klik anotasi untuk memilihnya, tarik untuk memindah, klik ganda untuk mengubah teksnya, Delete untuk menghapus.",
+    "edit": "Klik teks untuk mengetik langsung, tarik untuk memindah. Klik gambar untuk memilih; Delete menghapus.",
+    "tambah_teks": "Klik di halaman untuk menaruh kotak teks baru.",
+    "gambar": "Klik atau tarik kotak di halaman, lalu pilih berkas gambar (misalnya tanda tangan).",
+    "tutup_putih": "Tarik kotak untuk menutup area dengan warna putih. Ini bukan redaksi.",
+    "hapus_area": "Tarik kotak untuk menghapus isi area itu: teks, bagian gambar, dan garis di dalamnya.",
+    "stabilo": "Tarik di atas teks untuk memberi stabilo.",
+    "garis_bawah": "Tarik di atas teks untuk memberi garis bawah.",
+    "coret": "Tarik di atas teks untuk mencoretnya.",
+    "kotak": "Tarik untuk menggambar kotak.",
+    "elips": "Tarik untuk menggambar elips.",
+    "garis": "Tarik untuk menggambar garis.",
+    "panah": "Tarik untuk menggambar panah.",
+    "pena": "Tarik untuk menulis atau menggambar bebas.",
+    "catatan": "Klik di halaman untuk menempel catatan.",
+}
+
+MARKUP_TOOL = {"stabilo": "highlight", "garis_bawah": "underline", "coret": "strikeout"}
+TOOL_HINTS_NAMES = {"stabilo": "Stabilo", "garis_bawah": "Garis bawah", "coret": "Coret"}
+DRAG_RECT_TOOLS = {"tutup_putih", "kotak", "elips", "gambar", "hapus_area"}
+
+
+def wheel_steps(e) -> int:
+    """Jumlah takik roda mouse; Windows mengirim kelipatan 120, macOS nilai kecil."""
+    if abs(e.delta) >= 120:
+        return int(-e.delta / 120)
+    return -1 if e.delta > 0 else 1
+
+
+class TextDialog(tk.Toplevel):
+    """Dialog teks beberapa baris. Ctrl+Enter menyimpan, Esc membatalkan."""
+
+    def __init__(self, parent, title: str, label: str, initial: str = "", note: str = ""):
+        super().__init__(parent, background=PAPER)
+        self.title(title)
+        self.transient(parent.winfo_toplevel())
+        self.resizable(False, False)
+        self.result: Optional[str] = None
+        frm = ttk.Frame(self, padding=16)
+        frm.pack(fill="both", expand=True)
+        ttk.Label(frm, text=label).pack(anchor="w")
+        self.text = tk.Text(frm, width=52, height=6, wrap="word", background=SURFACE, foreground=INK,
+                            insertbackground=INK, relief="flat", highlightthickness=2,
+                            highlightbackground=EDGE, highlightcolor=BRAND_DEEP, font=(UI_FONT, 11),
+                            padx=6, pady=4)
+        self.text.pack(fill="both", pady=(6, 0))
+        self.text.insert("1.0", initial)
+        tab_moves_focus(self.text)
+        if note:
+            ttk.Label(frm, text=note, style="Muted.TLabel", wraplength=460).pack(anchor="w", pady=(6, 0))
+        btns = ttk.Frame(frm)
+        btns.pack(fill="x", pady=(12, 0))
+        ttk.Button(btns, text="Batal", command=self.destroy).pack(side="right")
+        ttk.Button(btns, text="Simpan (Ctrl+Enter)", style="Accent.TButton", command=self._ok).pack(side="right", padx=6)
+        self.bind("<Escape>", lambda e: self.destroy())
+        self.bind("<Control-Return>", lambda e: self._ok())
+        self.grab_set()
+        self.text.focus_set()
+        self.text.tag_add("sel", "1.0", "end-1c")
+        self.wait_window()
+
+    def _ok(self):
+        self.result = self.text.get("1.0", "end-1c")
+        self.destroy()
+
+
+class DocView(ttk.Frame):
+    def __init__(self, master, app, document: E.Document):
+        super().__init__(master)
+        self.app = app
+        self.document = document
+        s = app.scale
+        self.margin = int(18 * s)
+        self.gap = int(14 * s)
+        self.zoom = 1.0
+        self.fit_mode: Optional[str] = "width"
+        self.generation = 0
+        self.sizes: list[tuple[float, float]] = []
+        self.layout: list[list[float]] = []
+        self.page_items: dict[int, int] = {}
+        self.page_photos: dict[int, tuple] = {}
+        self.words_cache: dict[tuple[int, int], list] = {}
+        self.sel_pno: Optional[int] = None
+        self.sel_words: list = []
+        self.sel_annot: Optional[tuple[int, int]] = None
+        self.find_hits: list[tuple[int, pymupdf.Rect]] = []
+        self.find_index = -1
+        self.drag = None
+        self.temp_item = None
+        self.pen_points: list = []
+        self._render_job = None
+        self.content = ContentEditor(self)
+        self._build()
+
+    @property
+    def doc(self) -> pymupdf.Document:
+        return self.document.doc
+
+    def _build(self):
+        s = self.app.scale
+        self.findbar = ttk.Frame(self, padding=(8, 6))
+        ttk.Label(self.findbar, text="Cari:").pack(side="left")
+        self.find_var = tk.StringVar()
+        self.find_entry = ttk.Entry(self.findbar, textvariable=self.find_var, width=34)
+        self.find_entry.pack(side="left", padx=6)
+        self.find_entry.bind("<Return>", lambda e: self.find_step(1))
+        self.find_entry.bind("<Shift-Return>", lambda e: self.find_step(-1))
+        self.find_entry.bind("<Escape>", lambda e: self.close_find())
+        ttk.Button(self.findbar, text="Sebelumnya", command=lambda: self.find_step(-1)).pack(side="left")
+        ttk.Button(self.findbar, text="Berikutnya", command=lambda: self.find_step(1)).pack(side="left", padx=6)
+        self.find_lbl = ttk.Label(self.findbar, text="", style="Muted.TLabel")
+        self.find_lbl.pack(side="left", padx=6)
+        ttk.Button(self.findbar, text="Tutup pencarian", command=self.close_find).pack(side="right")
+
+        body = ttk.Frame(self)
+        body.pack(fill="both", expand=True)
+        self.body = body
+
+        side = ttk.Frame(body)
+        side.pack(side="left", fill="y")
+        ttk.Label(side, text="Halaman", style="Muted.TLabel", padding=(8, 4)).pack(anchor="w")
+        self.thumb_w = int(110 * s)
+        self.thumbs = tk.Canvas(side, width=self.thumb_w + int(28 * s), background=SUNKEN, highlightthickness=0,
+                                cursor="hand2", takefocus=0)
+        tvs = ttk.Scrollbar(side, orient="vertical", command=self.thumbs.yview)
+        self.thumbs.configure(yscrollcommand=lambda a, b: (tvs.set(a, b), self._schedule_render()))
+        self.thumbs.pack(side="left", fill="y", expand=True)
+        tvs.pack(side="left", fill="y")
+        self.thumbs.bind("<Button-1>", self._thumb_click)
+        self.thumb_items: dict[int, int] = {}
+        self.thumb_photos: dict[int, tuple] = {}
+        self.thumb_layout: list[tuple[float, float, float]] = []
+
+        main = ttk.Frame(body)
+        main.pack(side="left", fill="both", expand=True)
+        self.canvas = tk.Canvas(main, background=VIEW_BG, highlightthickness=2, highlightbackground=VIEW_BG,
+                                highlightcolor=BRAND_DEEP, takefocus=1)
+        vs = ttk.Scrollbar(main, orient="vertical", command=self.canvas.yview)
+        hs = ttk.Scrollbar(main, orient="horizontal", command=self.canvas.xview)
+        self.canvas.configure(yscrollcommand=lambda a, b: (vs.set(a, b), self._on_scroll()),
+                              xscrollcommand=hs.set)
+        self.canvas.grid(row=0, column=0, sticky="nsew")
+        vs.grid(row=0, column=1, sticky="ns")
+        hs.grid(row=1, column=0, sticky="ew")
+        main.rowconfigure(0, weight=1)
+        main.columnconfigure(0, weight=1)
+
+        c = self.canvas
+        c.bind("<Configure>", self._on_configure)
+        c.bind("<Button-1>", self._press)
+        c.bind("<B1-Motion>", self._motion)
+        c.bind("<ButtonRelease-1>", self._release)
+        c.bind("<Double-Button-1>", self._double)
+        c.bind("<Button-3>", self._context)
+        c.configure(yscrollincrement=int(20 * s), xscrollincrement=int(20 * s))
+        self.thumbs.configure(yscrollincrement=int(20 * s))
+        c._wheel_handler = self._wheel  # dipanggil penyalur roda mouse di jendela utama
+        c.bind("<Button-4>", lambda e: self._scroll_units(-3))
+        c.bind("<Button-5>", lambda e: self._scroll_units(3))
+        c.bind("<Control-Button-4>", lambda e: self.zoom_by(1.15))
+        c.bind("<Control-Button-5>", lambda e: self.zoom_by(1 / 1.15))
+        c.bind("<Prior>", lambda e: self.step_page(-1))
+        c.bind("<Next>", lambda e: self.step_page(1))
+        c.bind("<Up>", lambda e: self._scroll_units(-2))
+        c.bind("<Down>", lambda e: self._scroll_units(2))
+        c.bind("<Left>", lambda e: self.canvas.xview_scroll(-2, "units"))
+        c.bind("<Right>", lambda e: self.canvas.xview_scroll(2, "units"))
+        c.bind("<Home>", lambda e: self.go_to(0))
+        c.bind("<End>", lambda e: self.go_to(self.doc.page_count - 1))
+        c.bind("<Delete>", self._delete_key)
+        c.bind("<Control-c>", lambda e: self.copy_selection())
+        c.bind("<Escape>", lambda e: self.clear_selection())
+        c.bind("<Enter>", lambda e: self._update_cursor())
+        c.bind("<Motion>", lambda e: self.content.on_hover(e) if self.content.active else None)
+        self.refresh(relayout=True)
+
+    def _wheel(self, e):
+        if e.state & 0x0004:
+            self.zoom_by(1.15 if e.delta > 0 else 1 / 1.15)
+        else:
+            self._scroll_units(wheel_steps(e) * 3)
+        return "break"
+
+    def _scroll_units(self, n):
+        self.canvas.yview_scroll(n, "units")
+
+    def _update_cursor(self):
+        tool = self.app.tool.get()
+        cursor = {"tangan": "fleur", "teks": "xterm", "objek": "hand2", "pena": "pencil",
+                  "tambah_teks": "xterm", "edit": "xterm"}.get(tool, "crosshair")
+        try:
+            self.canvas.configure(cursor=cursor)
+        except tk.TclError:
+            self.canvas.configure(cursor="crosshair")
+
+    def refresh(self, relayout: bool = False, keep_page: Optional[int] = None):
+        """Gambar ulang setelah dokumen berubah. relayout=True bila ukuran atau jumlah halaman berubah."""
+        self.generation += 1
+        self.words_cache.clear()
+        self.content.reset()
+        if self.sel_annot and self.sel_annot[0] >= self.doc.page_count:
+            self.sel_annot = None
+        if relayout or len(self.sizes) != self.doc.page_count:
+            page = self.current_page if keep_page is None else keep_page
+            self.sizes = [(p.rect.width, p.rect.height) for p in self.doc]
+            self._relayout()
+            self._layout_thumbs()
+            self.go_to(min(page, self.doc.page_count - 1), select_thumb=False)
+        self._schedule_render()
+        self.app.on_view_changed(self)
+
+    def _on_configure(self, _e=None):
+        if self.fit_mode:
+            self._apply_fit()
+        else:
+            self._relayout()
+        self._schedule_render()
+
+    def _apply_fit(self):
+        if not self.sizes:
+            return
+        cw = max(self.canvas.winfo_width(), 200) - 2 * self.margin
+        ch = max(self.canvas.winfo_height(), 200) - 2 * self.margin
+        pw = max(w for w, _ in self.sizes)
+        if self.fit_mode == "width":
+            z = cw / pw
+        else:
+            w, h = self.sizes[self.current_page]
+            z = min(cw / w, ch / h)
+        self.set_zoom(z, fit=self.fit_mode)
+
+    def _relayout(self):
+        # Kotak edit teks menempel di kanvas; terapkan dulu sebelum kanvas digambar ulang.
+        self.content.commit()
+        page = self.current_page if self.layout else 0
+        offset = 0.0
+        if self.layout and page < len(self.layout):
+            top = self.canvas.canvasy(0)
+            offset = (top - self.layout[page][0]) / max(self.layout[page][3], 1)
+        c = self.canvas
+        c.delete("all")
+        self.page_items.clear()
+        self.page_photos.clear()
+        cw = max(c.winfo_width(), 200)
+        y = self.margin
+        maxw = 0.0
+        self.layout = []
+        for w, h in self.sizes:
+            pw, ph = w * self.zoom, h * self.zoom
+            maxw = max(maxw, pw)
+            self.layout.append([y, 0.0, pw, ph])
+            y += ph + self.gap
+        total_w = max(cw, maxw + 2 * self.margin)
+        for pno, row in enumerate(self.layout):
+            row[1] = (total_w - row[2]) / 2
+            x, top, pw, ph = row[1], row[0], row[2], row[3]
+            c.create_rectangle(x, top, x + pw, top + ph, fill=SURFACE, outline="#7E8A7E", tags=("bg",))
+        c.configure(scrollregion=(0, 0, total_w, y - self.gap + self.margin))
+        if self.layout and page < len(self.layout):
+            total_h = y - self.gap + self.margin
+            target = self.layout[page][0] + offset * self.layout[page][3]
+            c.yview_moveto(max(0.0, target / max(total_h, 1)))
+            if total_w > cw:
+                c.xview_moveto(max(0.0, (total_w - cw) / 2 / total_w))
+
+    def _on_scroll(self):
+        self._schedule_render()
+        self.app.on_view_changed(self)
+
+    def _schedule_render(self):
+        if self._render_job is None:
+            self._render_job = self.after_idle(self._render_visible)
+
+    def _visible_pages(self) -> list[int]:
+        top = self.canvas.canvasy(0)
+        bottom = self.canvas.canvasy(self.canvas.winfo_height())
+        return [i for i, (y, _x, _w, h) in enumerate(self.layout) if y + h >= top - 200 and y <= bottom + 200]
+
+    def _render_visible(self):
+        self._render_job = None
+        if not self.layout:
+            return
+        visible = self._visible_pages()
+        for pno in visible:
+            key = (self.generation, round(self.zoom, 4))
+            if self.page_photos.get(pno, (None,))[0] == key:
+                continue
+            y, x, _w, _h = self.layout[pno]
+            pix = self.doc[pno].get_pixmap(matrix=pymupdf.Matrix(self.zoom, self.zoom), alpha=False)
+            photo = tk.PhotoImage(data=pix.tobytes("ppm"))
+            self.page_photos[pno] = (key, photo)
+            if pno in self.page_items:
+                self.canvas.itemconfigure(self.page_items[pno], image=photo)
+                self.canvas.coords(self.page_items[pno], x, y)
+            else:
+                self.page_items[pno] = self.canvas.create_image(x, y, image=photo, anchor="nw", tags=("page",))
+        for pno in list(self.page_photos):
+            if pno not in visible:
+                self.page_photos.pop(pno)
+                item = self.page_items.pop(pno, None)
+                if item:
+                    self.canvas.delete(item)
+        self._draw_overlays()
+        self._render_thumbs()
+
+    def _page_at(self, cx: float, cy: float, clamp: bool = False) -> Optional[int]:
+        for pno, (y, x, w, h) in enumerate(self.layout):
+            if y <= cy <= y + h and (clamp or x <= cx <= x + w):
+                return pno
+        if clamp and self.layout:
+            return min(range(len(self.layout)), key=lambda i: abs(self.layout[i][0] + self.layout[i][3] / 2 - cy))
+        return None
+
+    def _to_display(self, pno: int, cx: float, cy: float) -> pymupdf.Point:
+        y, x, w, h = self.layout[pno]
+        dx = min(max((cx - x) / self.zoom, 0), w / self.zoom)
+        dy = min(max((cy - y) / self.zoom, 0), h / self.zoom)
+        return pymupdf.Point(dx, dy)
+
+    def _to_canvas_rect(self, pno: int, page_rect) -> tuple:
+        y, x, _w, _h = self.layout[pno]
+        d = E.to_display_rect(self.doc[pno], page_rect)
+        return (x + d.x0 * self.zoom, y + d.y0 * self.zoom, x + d.x1 * self.zoom, y + d.y1 * self.zoom)
+
+    def _event_xy(self, e) -> tuple[float, float]:
+        return self.canvas.canvasx(e.x), self.canvas.canvasy(e.y)
+
+    @property
+    def current_page(self) -> int:
+        if not self.layout:
+            return 0
+        mid = self.canvas.canvasy(self.canvas.winfo_height() / 2)
+        for pno, (y, _x, _w, h) in enumerate(self.layout):
+            if mid <= y + h + self.gap / 2:
+                return pno
+        return len(self.layout) - 1
+
+    def go_to(self, pno: int, select_thumb: bool = True):
+        if not self.layout:
+            return
+        pno = max(0, min(pno, len(self.layout) - 1))
+        region = self.canvas.cget("scrollregion").split()
+        total_h = float(region[3]) if len(region) == 4 else 1
+        self.canvas.yview_moveto(max(0.0, (self.layout[pno][0] - self.margin / 2) / max(total_h, 1)))
+        self._schedule_render()
+        self.app.on_view_changed(self)
+
+    def step_page(self, n: int):
+        self.go_to(self.current_page + n)
+        return "break"
+
+    def set_zoom(self, z: float, fit: Optional[str] = None):
+        z = max(0.1, min(z, 6.0))
+        self.fit_mode = fit
+        if abs(z - self.zoom) < 1e-4 and self.layout:
+            return
+        self.zoom = z
+        self._relayout()
+        self._layout_thumbs()
+        self._schedule_render()
+        self.app.on_view_changed(self)
+
+    def zoom_by(self, factor: float):
+        self.set_zoom(self.zoom * factor)
+
+    def fit(self, mode: str):
+        self.fit_mode = mode
+        self._apply_fit()
+
+    @property
+    def zoom_percent(self) -> int:
+        return round(self.zoom / (96 / 72 * self.app.scale) * 100)
+
+    def _layout_thumbs(self):
+        t = self.thumbs
+        t.delete("all")
+        self.thumb_items.clear()
+        self.thumb_photos.clear()
+        self.thumb_layout = []
+        s = self.app.scale
+        y = int(8 * s)
+        x0 = int(10 * s)
+        for w, h in self.sizes:
+            z = self.thumb_w / w
+            th = h * z
+            self.thumb_layout.append((y, z, th))
+            y += th + int(26 * s)
+        for pno, (y, _z, th) in enumerate(self.thumb_layout):
+            t.create_rectangle(x0, y, x0 + self.thumb_w, y + th, fill=SURFACE, outline="")
+            t.create_rectangle(x0, y, x0 + self.thumb_w, y + th, fill="", outline=EDGE, tags=(f"tb{pno}", "frame"))
+            t.create_text(x0 + self.thumb_w / 2, y + th + int(10 * s), text=str(pno + 1), fill=INK,
+                          font=(UI_FONT, 9))
+        t.configure(scrollregion=(0, 0, self.thumb_w + int(20 * s), y))
+
+    def _render_thumbs(self):
+        t = self.thumbs
+        if not self.thumb_layout:
+            return
+        top = t.canvasy(0)
+        bottom = t.canvasy(t.winfo_height())
+        x0 = int(10 * self.app.scale)
+        cur = self.current_page
+        for pno, (y, z, th) in enumerate(self.thumb_layout):
+            visible = y + th >= top - 100 and y <= bottom + 100
+            if visible and self.thumb_photos.get(pno, (None,))[0] != self.generation:
+                pix = self.doc[pno].get_pixmap(matrix=pymupdf.Matrix(z, z), alpha=False)
+                photo = tk.PhotoImage(data=pix.tobytes("ppm"))
+                self.thumb_photos[pno] = (self.generation, photo)
+                if pno in self.thumb_items:
+                    t.itemconfigure(self.thumb_items[pno], image=photo)
+                else:
+                    self.thumb_items[pno] = t.create_image(x0, y, image=photo, anchor="nw")
+            t.itemconfigure(f"tb{pno}", outline=BRAND_DEEP if pno == cur else EDGE, width=3 if pno == cur else 1)
+        t.tag_raise("frame")
+
+    def _thumb_click(self, e):
+        y = self.thumbs.canvasy(e.y)
+        for pno, (ty, _z, th) in enumerate(self.thumb_layout):
+            if ty - 4 <= y <= ty + th + 20:
+                self.go_to(pno)
+                self.canvas.focus_set()
+                return
+
+    def _draw_overlays(self):
+        c = self.canvas
+        c.delete("ov")
+        visible = set(self._visible_pages())
+        if self.sel_pno is not None and self.sel_pno in visible:
+            for w in self.sel_words:
+                c.create_rectangle(*self._to_canvas_rect(self.sel_pno, w[:4]), outline="", fill=SELECT_FILL,
+                                   stipple="gray25", tags=("ov",))
+        for i, (pno, r) in enumerate(self.find_hits):
+            if pno in visible:
+                cur = i == self.find_index
+                c.create_rectangle(*self._to_canvas_rect(pno, r), outline=HIT_COLOR, width=3 if cur else 1,
+                                   tags=("ov",))
+        if self.sel_annot and self.sel_annot[0] in visible:
+            annot = self._annot(self.sel_annot)
+            if annot is not None:
+                x0, y0, x1, y1 = self._to_canvas_rect(self.sel_annot[0], annot.rect)
+                c.create_rectangle(x0 - 3, y0 - 3, x1 + 3, y1 + 3, outline=BRAND_DEEP, width=2, dash=(5, 3),
+                                   tags=("ov",))
+        if self.app.tool.get() == "edit":
+            self.content.draw(visible)
+        c.tag_raise("editor")
+
+    def _annot(self, ref) -> Optional[pymupdf.Annot]:
+        pno, xref = ref
+        try:
+            # Objek halaman harus tetap hidup selama anotasinya dipakai; bila halaman
+            # sudah dibuang, mengakses anotasinya membuat PyMuPDF crash.
+            self._annot_page = self.doc[pno]
+            return self._annot_page.load_annot(xref)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _words(self, pno: int) -> list:
+        key = (self.generation, pno)
+        if key not in self.words_cache:
+            self.words_cache[key] = E.page_words(self.doc[pno])
+        return self.words_cache[key]
+
+    def _press(self, e):
+        tool = self.app.tool.get()
+        if tool == "edit":
+            self.content.press(e)
+            return
+        self.content.commit()
+        self.canvas.focus_set()
+        cx, cy = self._event_xy(e)
+        if tool == "tangan":
+            self.canvas.scan_mark(e.x, e.y)
+            return
+        pno = self._page_at(cx, cy)
+        if pno is None:
+            if tool in ("teks", "objek"):
+                self.clear_selection()
+            return
+        disp = self._to_display(pno, cx, cy)
+        self.drag = {"pno": pno, "start": disp, "cstart": (cx, cy), "moved": False}
+        if tool in ("teks",) or tool in MARKUP_TOOL:
+            self.sel_pno, self.sel_words = pno, []
+            self.sel_annot = None
+            self._draw_overlays()
+        elif tool == "objek":
+            page = self.doc[pno]
+            annot = E.annot_at(page, E.to_page_point(page, disp))
+            self.sel_annot = (pno, annot.xref) if annot is not None else None
+            self.sel_pno, self.sel_words = None, []
+            self._draw_overlays()
+            self.app.on_view_changed(self)
+        elif tool == "pena":
+            self.pen_points = [disp]
+
+    def _motion(self, e):
+        tool = self.app.tool.get()
+        if tool == "edit":
+            self.content.motion(e)
+            return
+        if tool == "tangan":
+            self.canvas.scan_dragto(e.x, e.y, gain=1)
+            self._schedule_render()
+            return
+        if not self.drag:
+            return
+        cx, cy = self._event_xy(e)
+        self.drag["moved"] = True
+        pno = self.drag["pno"]
+        disp = self._to_display(pno, cx, cy)
+        sx, sy = self.drag["cstart"]
+        y, x, _w, _h = self.layout[pno]
+        if self.temp_item:
+            self.canvas.delete(self.temp_item)
+            self.temp_item = None
+        if tool == "teks" or tool in MARKUP_TOOL:
+            page = self.doc[pno]
+            p1 = E.to_page_point(page, self.drag["start"])
+            p2 = E.to_page_point(page, disp)
+            self.sel_words = E.words_between(page, p1, p2, self._words(pno))
+            self._draw_overlays()
+        elif tool in DRAG_RECT_TOOLS:
+            ex, ey = x + disp.x * self.zoom, y + disp.y * self.zoom
+            fn = self.canvas.create_oval if tool == "elips" else self.canvas.create_rectangle
+            self.temp_item = fn(sx, sy, ex, ey, outline=INK if tool in ("tutup_putih", "hapus_area") else DANGER,
+                                width=2, dash=(4, 2))
+        elif tool in ("garis", "panah"):
+            ex, ey = x + disp.x * self.zoom, y + disp.y * self.zoom
+            self.temp_item = self.canvas.create_line(sx, sy, ex, ey, fill=DANGER, width=2,
+                                                     arrow="last" if tool == "panah" else "none")
+        elif tool == "pena":
+            self.pen_points.append(disp)
+            pts = []
+            for p in self.pen_points:
+                pts += [x + p.x * self.zoom, y + p.y * self.zoom]
+            if len(pts) >= 4:
+                self.temp_item = self.canvas.create_line(*pts, fill=self.app.color.get(), width=2, smooth=True)
+        elif tool == "objek" and self.sel_annot:
+            annot = self._annot(self.sel_annot)
+            if annot is not None and E.can_move(annot):
+                x0, y0, x1, y1 = self._to_canvas_rect(pno, annot.rect)
+                dx, dy = cx - sx, cy - sy
+                self.temp_item = self.canvas.create_rectangle(x0 + dx, y0 + dy, x1 + dx, y1 + dy,
+                                                              outline=BRAND_DEEP, width=2, dash=(5, 3))
+
+    def _release(self, e):
+        tool = self.app.tool.get()
+        if tool == "edit":
+            self.content.release(e)
+            return
+        if self.temp_item:
+            self.canvas.delete(self.temp_item)
+            self.temp_item = None
+        if not self.drag:
+            return
+        drag, self.drag = self.drag, None
+        pno = drag["pno"]
+        cx, cy = self._event_xy(e)
+        end = self._to_display(pno, cx, cy)
+        start = drag["start"]
+        rect = pymupdf.Rect(min(start.x, end.x), min(start.y, end.y), max(start.x, end.x), max(start.y, end.y))
+        big_enough = rect.width * self.zoom > 6 and rect.height * self.zoom > 6
+        page = self.doc[pno]
+        try:
+            if tool in MARKUP_TOOL:
+                if self.sel_words:
+                    words = [w[:4] for w in self.sel_words]
+                    with self.document.op(TOOL_HINTS_NAMES.get(tool, tool)):
+                        E.add_markup(self.doc[pno], MARKUP_TOOL[tool], words)
+                    self.clear_selection(redraw=False)
+                    self.changed()
+            elif tool == "teks":
+                self.app.on_view_changed(self)
+            elif tool == "objek" and drag["moved"] and self.sel_annot:
+                annot = self._annot(self.sel_annot)
+                if annot is not None and E.can_move(annot):
+                    dx, dy = (end.x - start.x), (end.y - start.y)
+                    with self.document.op("Pindah anotasi"):
+                        E.move_annot(self.doc[pno], self._annot(self.sel_annot), dx, dy)
+                    self.changed()
+                elif annot is not None:
+                    self.app.set_status("Jenis anotasi ini tidak bisa dipindah. Hapus lalu buat ulang bila perlu.")
+            elif tool == "tambah_teks":
+                text = TextDialog(self, "Tambah teks", "Isi kotak teks:").result
+                if text and text.strip():
+                    with self.document.op("Tambah teks"):
+                        E.add_text_box(self.doc[pno], start, text, self.app.font_size.get(), self.app.color.get())
+                    self.changed()
+            elif tool == "catatan":
+                text = TextDialog(self, "Catatan", "Isi catatan:").result
+                if text and text.strip():
+                    with self.document.op("Tambah catatan"):
+                        E.add_note(self.doc[pno], start, text)
+                    self.changed()
+            elif tool == "gambar":
+                path = filedialog.askopenfilename(parent=self, title="Pilih gambar", filetypes=IMAGE_TYPES)
+                if path:
+                    target = rect if big_enough else E.default_image_rect(page, start, path)
+                    with self.document.op("Sisipkan gambar"):
+                        E.add_image(self.doc[pno], target, path)
+                    self.changed()
+            elif tool == "tutup_putih" and big_enough:
+                with self.document.op("Tutup putih"):
+                    E.whiteout(self.doc[pno], rect)
+                self.changed()
+            elif tool == "hapus_area" and big_enough:
+                with self.document.op("Hapus isi area"):
+                    E.clear_area(self.doc[pno], rect)
+                self.changed()
+                self.app.set_status("Isi area dihapus. Ctrl+Z untuk mengurungkan.")
+            elif tool in ("kotak", "elips") and big_enough:
+                with self.document.op("Gambar " + tool):
+                    E.add_shape(self.doc[pno], tool, rect, self.app.color.get(), self.app.stroke.get())
+                self.changed()
+            elif tool in ("garis", "panah") and drag["moved"] and (abs(end.x - start.x) + abs(end.y - start.y)) * self.zoom > 6:
+                with self.document.op("Gambar " + tool):
+                    E.add_line(self.doc[pno], start, end, self.app.color.get(), self.app.stroke.get(),
+                               arrow=tool == "panah")
+                self.changed()
+            elif tool == "pena" and len(self.pen_points) > 1:
+                with self.document.op("Coretan pena"):
+                    E.add_ink(self.doc[pno], self.pen_points, self.app.color.get(), self.app.stroke.get())
+                self.changed()
+        except Exception as ex:  # noqa: BLE001
+            self.app.report_error("Perubahan tidak bisa diterapkan.", ex)
+        finally:
+            self.pen_points = []
+
+    def _delete_key(self, _e=None):
+        if self.app.tool.get() == "edit":
+            self.content.delete_selected()
+        else:
+            self.delete_selected_annot()
+        return "break"
+
+    def _double(self, e):
+        if self.app.tool.get() != "objek":
+            return
+        cx, cy = self._event_xy(e)
+        pno = self._page_at(cx, cy)
+        if pno is None:
+            return
+        page = self.doc[pno]
+        annot = E.annot_at(page, E.to_page_point(page, self._to_display(pno, cx, cy)))
+        if annot is not None:
+            self.sel_annot = (pno, annot.xref)
+            self.edit_selected_annot()
+
+    def edit_selected_annot(self):
+        annot = self._annot(self.sel_annot) if self.sel_annot else None
+        if annot is None:
+            return
+        kind = annot.type[1]
+        if kind not in ("FreeText", "Text"):
+            self.app.set_status(f"Isi {E.annot_label(annot)} tidak berupa teks.")
+            return
+        new = TextDialog(self, "Ubah teks", "Isi teks:", annot.info.get("content", "")).result
+        if new is None:
+            return
+        pno, xref = self.sel_annot
+        with self.document.op("Ubah teks"):
+            page = self.doc[pno]
+            a = page.load_annot(xref)
+            if kind == "FreeText":
+                E.edit_text_box(page, a, new)
+            else:
+                a.set_info(content=new)
+                a.update()
+        self.changed()
+
+    def delete_selected_annot(self):
+        if not self.sel_annot:
+            return
+        pno, xref = self.sel_annot
+        annot = self._annot(self.sel_annot)
+        if annot is None:
+            return
+        label = E.annot_label(annot)
+        with self.document.op(f"Hapus {label}"):
+            page = self.doc[pno]
+            page.delete_annot(page.load_annot(xref))
+        self.sel_annot = None
+        self.changed()
+        self.app.set_status(f"{label.capitalize()} dihapus. Ctrl+Z untuk mengurungkan.")
+
+    def _context(self, e):
+        if self.app.tool.get() == "edit":
+            self.content.context(e)
+            return
+        cx, cy = self._event_xy(e)
+        menu = tk.Menu(self, tearoff=0, background=SURFACE, foreground=INK, activebackground=BRAND,
+                       activeforeground=INK, font=(UI_FONT, 10))
+        if self.sel_words:
+            menu.add_command(label="Salin teks (Ctrl+C)", command=self.copy_selection)
+            menu.add_separator()
+            menu.add_command(label="Stabilo", command=lambda: self.markup_selection("highlight"))
+            menu.add_command(label="Garis bawah", command=lambda: self.markup_selection("underline"))
+            menu.add_command(label="Coret", command=lambda: self.markup_selection("strikeout"))
+        else:
+            pno = self._page_at(cx, cy)
+            if pno is not None:
+                page = self.doc[pno]
+                annot = E.annot_at(page, E.to_page_point(page, self._to_display(pno, cx, cy)))
+                if annot is not None:
+                    self.sel_annot = (pno, annot.xref)
+                    self._draw_overlays()
+                    if annot.type[1] in ("FreeText", "Text"):
+                        menu.add_command(label="Ubah teks…", command=self.edit_selected_annot)
+                    menu.add_command(label=f"Hapus {E.annot_label(annot)} (Delete)",
+                                     command=self.delete_selected_annot)
+        if menu.index("end") is None:
+            return
+        menu.tk_popup(e.x_root, e.y_root)
+
+    def clear_selection(self, redraw: bool = True):
+        self.sel_pno, self.sel_words = None, []
+        self.sel_annot = None
+        if redraw:
+            self._draw_overlays()
+            self.app.on_view_changed(self)
+
+    def selected_text(self) -> str:
+        return E.words_text(self.sel_words) if self.sel_words else ""
+
+    def copy_selection(self):
+        text = self.selected_text()
+        if text:
+            self.clipboard_clear()
+            self.clipboard_append(text)
+            self.app.set_status(f"{len(text)} karakter disalin.")
+        return "break"
+
+    def markup_selection(self, kind: str):
+        if not self.sel_words or self.sel_pno is None:
+            self.app.set_status("Pilih teks dulu dengan alat \"Pilih teks\".")
+            return
+        with self.document.op({"highlight": "Stabilo", "underline": "Garis bawah", "strikeout": "Coret"}[kind]):
+            E.add_markup(self.doc[self.sel_pno], kind, [w[:4] for w in self.sel_words])
+        self.clear_selection(redraw=False)
+        self.changed()
+
+    def changed(self, relayout: bool = False):
+        self.refresh(relayout=relayout)
+
+    def open_find(self):
+        if not self.findbar.winfo_ismapped():
+            self.findbar.pack(fill="x", before=self.body)
+        self.find_entry.focus_set()
+        self.find_entry.select_range(0, "end")
+
+    def close_find(self):
+        self.findbar.pack_forget()
+        self.find_hits, self.find_index = [], -1
+        self.find_lbl.configure(text="")
+        self._draw_overlays()
+        self.canvas.focus_set()
+
+    def find_step(self, step: int):
+        needle = self.find_var.get().strip()
+        if not needle:
+            return "break"
+        if getattr(self, "_last_needle", None) != (needle, self.generation):
+            self._last_needle = (needle, self.generation)
+            self.find_hits = E.search(self.doc, needle)
+            self.find_index = -1
+            if not self.find_hits:
+                self.find_lbl.configure(text="Tidak ditemukan. Halaman hasil scan perlu OCR dulu.")
+                self._draw_overlays()
+                return "break"
+        self.find_index = (self.find_index + step) % len(self.find_hits)
+        pno, rect = self.find_hits[self.find_index]
+        self.find_lbl.configure(text=f"{self.find_index + 1} dari {len(self.find_hits)}")
+        y, _x, _w, _h = self.layout[pno]
+        d = E.to_display_rect(self.doc[pno], rect)
+        region = self.canvas.cget("scrollregion").split()
+        total_h = float(region[3])
+        target = y + d.y0 * self.zoom - self.canvas.winfo_height() / 3
+        self.canvas.yview_moveto(max(0.0, target / total_h))
+        self._schedule_render()
+        self.app.on_view_changed(self)
+        return "break"

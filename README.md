@@ -1,0 +1,111 @@
+# PrimeDF
+
+PrimeDF adalah aplikasi untuk membaca dan menyunting PDF di Windows. Semua proses berjalan di komputer Anda. Aplikasi ini tidak mengirim berkas, teks, atau data apa pun ke internet, dan tidak memeriksa pembaruan secara otomatis. Internet hanya diperlukan satu kali, yaitu saat pemasangan awal untuk mengunduh pustaka pendukung.
+
+Tampilannya memakai menu pita (ribbon) dengan tujuh tab. **Berkas** untuk membuka, menyimpan, dan berkas terbaru. **Beranda** untuk membaca: alat tangan, pilih teks, zoom, navigasi, dan pencarian. **Edit** untuk menyunting teks dan gambar langsung di halaman, menambah teks, menyisipkan gambar atau tanda tangan, menghapus isi suatu area, menutup area dengan warna putih, serta memilih, mengubah, dan menghapus anotasi. **Ulas** untuk stabilo, garis bawah, coret, catatan, kotak, elips, garis, panah, dan pena. **Halaman** untuk memutar, menghapus, memindah, menyisipkan, mengekstrak, dan memisahkan halaman. **Lindungi** untuk redaksi permanen, membersihkan metadata, dan password. **Alat** untuk konversi ke Word, Excel, dan gambar, kompres, OCR, serta alat banyak berkas (gabung dan susun, kompres, OCR).
+
+Setiap tombol memakai ikon. Tombol yang simbolnya sudah umum dikenal, seperti simpan, urungkan, perbesar, perkecil, cari, salin, putar, garis bawah, coret, dan bentuk, hanya menampilkan ikon. Arahkan penunjuk ke tombol (atau pindah ke tombol dengan Tab) untuk melihat namanya beserta pintasan papan ketiknya.
+
+Setiap PDF dibuka di tab dokumennya sendiri, tepat di bawah pita. Klik tanda silang pada tab untuk menutup dokumen itu. Tombol "Tutup lainnya" dan "Tutup semua" ada di ujung kanan baris tab. Klik kanan pada tab untuk pilihan Tutup, Tutup lainnya, Tutup yang di sebelah kanan, dan Tutup semua. Klik tengah pada tab juga menutupnya. Dokumen yang belum disimpan ditandai bintang dan selalu ditanyakan dulu sebelum ditutup.
+
+Setiap PDF dibuka di tab dokumennya sendiri, dengan panel gambar mini halaman di sebelah kiri. Semua perubahan bisa diurungkan dengan Ctrl+Z dan diulangi dengan Ctrl+Y sampai 30 langkah ke belakang.
+
+## Pemasangan
+
+Ada dua cara memakai aplikasi ini. Cara pertama menjalankannya langsung dengan Python. Cara kedua membuat file `.exe` yang bisa disalin ke komputer mana pun. Kedua cara tidak memerlukan hak admin.
+
+**Langkah 1. Pasang Python (sekali saja).** Unduh "Windows installer (64-bit)" dari https://www.python.org/downloads/windows/. Saat memasang, centang **Add python.exe to PATH**, lalu pilih **Install Now**. Pilihan ini memasang Python untuk akun Anda sendiri sehingga tidak meminta hak admin. Bila muncul pilihan "Use admin privileges when installing py.exe", hilangkan centangnya.
+
+**Langkah 2. Ekstrak folder ini** ke lokasi yang bisa Anda tulis, misalnya `Documents\PrimeDF`. Jangan jalankan langsung dari dalam berkas zip.
+
+**Langkah 3. Klik dua kali `setup.bat`.** Skrip ini membuat lingkungan Python di folder `.venv` dan mengunduh PyMuPDF, Pillow, serta pustaka konversi Word dan Excel (sekitar 70 MB). Langkah inilah satu-satunya yang membutuhkan internet. Bila Anda memperbarui PrimeDF dari versi sebelumnya, jalankan `setup.bat` sekali lagi agar pustaka konversi ikut terpasang.
+
+**Langkah 4. Pilih cara menjalankan.** Untuk langsung memakai aplikasinya, klik dua kali `jalankan.bat`. Untuk membuat file `.exe`, klik dua kali `buat_exe.bat`. Hasilnya berupa folder `dist\PrimeDF` yang berisi `PrimeDF.exe`. Ukuran folder itu sekitar 300 MB, sebagian besar untuk pustaka konversi Word. Salin seluruh folder itu ke Documents, Desktop, atau flashdisk. Folder tersebut bisa dipakai di komputer lain tanpa Python, tanpa instalasi, dan tanpa internet. Jangan memindahkan `PrimeDF.exe` sendirian, karena file itu membutuhkan isi folder `_internal` di sebelahnya.
+
+Bila laptop kantor tidak bisa mengakses internet sama sekali, lakukan Langkah 1 sampai 4 di komputer lain yang terhubung internet, lalu salin folder `dist\PrimeDF` ke laptop kantor.
+
+## Menjadikan PrimeDF pembuka PDF
+
+Setelah `PrimeDF.exe` dibuat, klik kanan sebuah berkas PDF di File Explorer, pilih **Open with**, lalu **Choose another app**. Klik **Choose an app on your PC**, arahkan ke `PrimeDF.exe`, lalu centang **Always**. Sejak itu, klik dua kali berkas PDF akan langsung membukanya di PrimeDF. Pengaturan ini berlaku untuk akun Anda saja dan tidak membutuhkan hak admin.
+
+## Peringatan Windows saat pertama kali dibuka
+
+Karena `PrimeDF.exe` tidak memiliki tanda tangan digital, Windows SmartScreen mungkin menampilkan pesan "Windows protected your PC" saat aplikasi pertama kali dibuka. Untuk melanjutkan, klik **More info**, lalu **Run anyway**. Bila komputer kantor memakai kebijakan yang hanya mengizinkan aplikasi tertentu (misalnya AppLocker), aplikasi ini akan diblokir. Dalam kondisi itu, mintalah izin kepada pengelola TI kantor dan jangan mencoba mengakali kebijakan tersebut.
+
+## Cara memakai
+
+**Membaca.** Buka PDF lewat tombol "Buka" di tab Berkas atau Ctrl+O. Gulir dengan roda mouse, perbesar dengan Ctrl+roda mouse atau Ctrl+tanda tambah, dan kembalikan ke lebar halaman dengan Ctrl+0. Ketik nomor halaman di bilah status untuk melompat. Ctrl+F membuka kotak pencarian; Enter menuju hasil berikutnya, Shift+Enter hasil sebelumnya.
+
+**Memilih dan menyalin teks.** Dengan alat "Pilih teks", tarik dari awal sampai akhir teks yang diinginkan, lalu tekan Ctrl+C. Klik kanan pada teks terpilih untuk memberi stabilo, garis bawah, atau coretan.
+
+**Menambah teks.** Pilih "Teks" di kelompok Tambah pada tab Edit, klik posisi di halaman, lalu ketik isinya. Warna dan ukuran huruf mengikuti pengaturan di kelompok Gaya. Kotak teks yang sudah dibuat bisa dipindah, diubah isinya (klik ganda), atau dihapus dengan alat "Pilih" di kelompok Anotasi.
+
+**Menyunting teks dan gambar yang sudah ada.** Pilih "Edit teks & gambar" di tab Edit (juga tersedia di tab Beranda sebagai "Edit"). Setiap blok teks dan gambar di halaman diberi garis bantu putus-putus. Klik sebuah blok teks untuk membuka kotak penyuntingan tepat di atas teks tersebut, lalu ketik perubahan seperti menyunting dokumen biasa. Tekan Ctrl+Enter atau klik di luar kotak untuk menerapkan, Esc untuk membatalkan. Untuk memindahkan paragraf, tarik bloknya ke posisi baru. Klik kanan pada blok teks untuk pilihan "Hapus blok teks".
+
+Gambar di dalam PDF dapat diklik untuk dipilih. Tarik gambar untuk memindahkannya, tarik salah satu sudutnya untuk mengubah ukuran (perbandingan sisi tetap terjaga), dan tekan Delete untuk menghapusnya. Klik kanan pada gambar untuk mengganti gambar dengan berkas lain atau menyimpannya ke komputer. Penghapusan dan perubahan gambar hanya berlaku pada halaman tersebut, sehingga logo yang sama di halaman lain tetap utuh. Semua perubahan bisa dibatalkan dengan Ctrl+Z.
+
+Huruf hasil suntingan diambil dari huruf asli yang tertanam di PDF bila tertanam lengkap. Bila hanya tertanam sebagian, aplikasi mencari huruf dengan nama yang sama di folder Fonts Windows, dan bila tidak ada, memakai huruf standar PDF yang paling mirip (Helvetica, Times, atau Courier). Nama huruf yang dipakai ditampilkan di bilah status. Teks yang berdampingan, misalnya dua kolom tanda tangan, dikenali sebagai blok terpisah walaupun di dalam berkas tersimpan sebagai satu kelompok. Dalam satu blok, setiap baris mempertahankan warna dan ketebalannya sendiri (misalnya surel biru di atas nama hitam), dan garis bawah serta tautan surel ikut terjaga dan ikut berpindah bila bloknya digeser. Penyuntingan bekerja per blok atau paragraf, bukan per huruf, sehingga perubahan gaya di tengah kalimat (misalnya satu kata tebal) akan mengikuti gaya blok tersebut.
+
+**Menghapus isi suatu area.** "Hapus isi area" menghapus semua isi di dalam kotak yang ditarik, termasuk teks, bagian gambar, garis, dan bentuk vektor seperti tabel atau stempel yang tidak bisa dipilih sebagai gambar. Baris di atas dan di bawah kotak tidak ikut terpotong.
+
+**Halaman hasil scan.** Halaman scan pada dasarnya satu gambar utuh, sehingga tulisannya tidak bisa disunting sebagai teks walaupun sudah di-OCR (teks hasil OCR sengaja tidak ditampilkan sebagai blok yang dapat disunting). Untuk mengubah isinya, gunakan "Hapus isi area" atau "Tutup putih", lalu "Teks" di kelompok Tambah.
+
+**Gambar dan tanda tangan.** Pilih "Gambar" di kelompok Tambah, klik atau tarik kotak di halaman, lalu pilih berkas gambar. Untuk tanda tangan, gunakan gambar PNG berlatar transparan agar menyatu dengan dokumen.
+
+**Tutup putih bukan redaksi.** "Tutup putih" hanya menutupi tampilan. Teks di bawahnya masih ada di dalam berkas dan bisa disalin orang lain. Untuk menghilangkan data secara permanen, gunakan "Redaksi permanen" di tab Lindungi.
+
+**Redaksi permanen.** Simpan dokumen terlebih dahulu, lalu klik "Redaksi permanen" di tab Lindungi. Di jendela redaksi, centang jenis data yang dicari (NIK, NPWP 15 dan 16 digit, surel, nomor telepon), ketik kata atau frasa tambahan bila perlu, lalu klik "Cari data sensitif". Untuk data yang tidak terdeteksi otomatis, klik "Tandai area manual…". Terakhir, klik "Terapkan redaksi dan simpan…". Aplikasi menghapus teks dan piksel gambar di bawah kotak hitam, lalu memeriksa ulang berkas hasil. Berkas asli tidak diubah.
+
+**Halaman.** Tombol di tab Halaman bekerja pada halaman yang sedang tampil di tengah layar. "Ekstrak" dan "Pisahkan" menerima rentang seperti `1-3, 7, 10-`.
+
+**Password.** "Simpan" biasa mempertahankan password berkas yang sudah ada. "Kunci dengan password" di tab Lindungi membuat salinan yang terkunci dengan enkripsi AES-256. "Buka kunci" membuat salinan tanpa kunci untuk berkas yang tadinya berpassword.
+
+**Konversi ke Word, Excel, dan gambar.** Di tab Alat, kelompok Konversi, pilih "Ke Word", "Ke Excel", atau "Ke gambar". Di jendela yang muncul, jenis hasil masih bisa diganti, lalu tentukan halamannya: semua, halaman yang sedang tampil, atau rentang seperti `1-3, 7`. Perubahan yang belum disimpan, stabilo, kotak teks, dan tanda tangan ikut terbawa. Berkas PDF aslinya tidak diubah.
+
+"Ke Word" menyusun ulang paragraf, tabel, gambar, dan tautan surel menjadi .docx yang bisa disunting. Dokumen ketikan seperti surat, invoice, dan surat kuasa umumnya tersusun rapi. Tata letak yang rumit, misalnya kotak teks melayang, mungkin tidak sama persis sehingga perlu dirapikan sedikit di Word.
+
+"Ke Excel" mengambil tabel bergaris ke lembar kerja. Tabel yang bersambung ke halaman berikutnya disatukan tanpa judul kolom ganda. Nominal seperti "Rp 1.500.000,00", persentase, dan tanggal berformat hari/bulan/tahun diubah menjadi angka atau tanggal sehingga bisa dijumlahkan dan diurutkan. NIK, NPWP, nomor telepon, dan kode berawalan nol tetap disimpan sebagai teks, karena Excel hanya menyimpan 15 digit angka dan akan mengubah digit terakhir NIK menjadi nol. Halaman tanpa tabel bergaris diambil per baris teks, dipecah menjadi kolom di celah yang lebar. Hasil Excel sebaiknya selalu diperiksa sebelum dipakai.
+
+"Ke gambar" menyimpan setiap halaman sebagai PNG (tajam, cocok untuk dokumen) atau JPG (lebih kecil), dengan resolusi 96 dpi untuk layar dan pesan, 150 dpi standar, atau 300 dpi untuk cetak. Berkas yang sudah ada tidak ditimpa.
+
+Halaman hasil scan tidak berisi teks, jadi untuk Word dan Excel jalankan "OCR" dulu. Konversi pertama dalam satu sesi butuh beberapa detik lebih lama karena pustaka konversi baru dimuat saat itu.
+
+**Kompres dan OCR.** Di tab Alat, "Kompres" menyimpan versi yang lebih kecil sebagai berkas baru. "OCR" membaca halaman hasil scan sehingga isinya bisa dicari, disalin, dan diberi stabilo; simpan dokumen untuk menerapkan hasilnya. Untuk banyak berkas sekaligus, gunakan tombol di kelompok "Banyak berkas".
+
+## Pintasan papan ketik
+
+| Pintasan | Fungsi |
+|---|---|
+| Ctrl+O | Buka PDF |
+| Ctrl+S | Simpan |
+| Ctrl+Shift+S | Simpan sebagai |
+| Ctrl+W | Tutup dokumen |
+| Ctrl+Z / Ctrl+Y | Urungkan / ulangi |
+| Ctrl+F | Cari teks |
+| Ctrl+C | Salin teks terpilih |
+| Ctrl+tambah / Ctrl+kurang / Ctrl+0 | Perbesar / perkecil / lebar halaman |
+| Page Up / Page Down / Home / End | Pindah halaman |
+| Delete | Hapus objek atau gambar terpilih |
+| Ctrl+Enter | Terapkan suntingan teks |
+| Ctrl+Tab | Pindah antartab dokumen |
+| Esc | Batalkan suntingan teks, pilihan, pencarian, atau dialog |
+
+## Batasan
+
+PrimeDF belum mendukung pengisian formulir PDF interaktif dan pencetakan langsung. Untuk mencetak, buka berkas di Microsoft Edge.
+
+## Menambah bahasa OCR
+
+Paket ini sudah berisi data bahasa Indonesia (`ind`) dan Inggris (`eng`). Untuk bahasa lain, unduh berkas `.traineddata` dari https://github.com/tesseract-ocr/tessdata_fast atau https://github.com/tesseract-ocr/tessdata_best (versi *best* lebih akurat tetapi lebih lambat), lalu letakkan di folder `tessdata`. Pada versi `.exe`, folder itu berada di `PrimeDF\_internal\tessdata`.
+
+## Ikon aplikasi
+
+Paket ini tidak menyertakan ikon aplikasi (ikon di menu pita sudah tersedia di folder `icons`), sehingga `PrimeDF.exe` memakai ikon bawaan Windows. Bila ingin memakai ikon sendiri, letakkan `icon.ico` (untuk berkas .exe) dan `icon.png` (untuk jendela aplikasi) di folder ini sebelum menjalankan `buat_exe.bat`.
+
+## Lokasi berkas aplikasi
+
+Catatan galat disimpan di `%LOCALAPPDATA%\PrimeDF\galat.log`, dan daftar berkas terbaru di `%LOCALAPPDATA%\PrimeDF\terbaru.json`. Keduanya hanya berisi pesan teknis dan lokasi berkas, bukan isi dokumen Anda.
+
+## Isi folder
+
+`app.py` adalah jendela utama dengan menu pita, dan `tabbar.py` berisi baris tab dokumen. `docview.py` berisi penampil halaman, dan `editmode.py` berisi mode edit teks dan gambar langsung. `icons.py` memuat ikon dari folder `icons` dan menampilkan tooltip. `convert.py` berisi konversi ke Word, Excel, dan gambar, dan `convertui.py` berisi jendela pilihannya. `editing.py` berisi operasi penyuntingan, `core.py` berisi pemrosesan kompres, OCR, dan redaksi, dan `panels.py` berisi tema serta jendela alat. Tidak ada satu pun berkas yang membuka koneksi jaringan. `tessdata` berisi data bahasa OCR. Folder `tests` berisi uji otomatis yang bisa dijalankan dengan `.venv\Scripts\python.exe tests\test_core.py` dan `.venv\Scripts\python.exe tests\test_editing.py`, serta `.venv\Scripts\python.exe tests\test_convert.py`. `THIRD_PARTY.txt` berisi keterangan lisensi komponen pihak ketiga.
