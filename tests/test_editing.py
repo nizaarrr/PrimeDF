@@ -356,7 +356,7 @@ def test_clear_area():
     t2 = plain(p2.get_text("text"))
     assert "Cianjur" not in t2, t2
     assert "Kepada Yth. Bapak Budi Santoso" in t2 and "panjang untuk dibungkus" in t2, \
-        "baris di atas dan di bawah area tidak boleh terpotong"
+        "baris di atas dan di bawah area tidak boleh terpotong: " + ascii(t2) + " " + str(r)
     d2.close()
     d.close()
     print("OK hapus isi area tanpa kotak hitam")
