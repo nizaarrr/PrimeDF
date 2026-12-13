@@ -14,6 +14,7 @@ import pymupdf
 
 import editing as E
 import forms as F
+import signing
 import stamps
 from bookmarks import BookmarkPanel
 from editmode import ContentEditor
@@ -47,11 +48,13 @@ TOOL_HINTS = {
     "stempel": "Klik di halaman untuk menempel stempel, atau tarik kotak untuk mengatur ukurannya.",
     "tautan": "Tarik kotak untuk membuat tautan. Klik tautan yang ada (bergaris biru) untuk mengubah atau menghapusnya.",
     "potong": "Tarik kotak bagian halaman yang ingin dipertahankan.",
+    "ttd_digital": "Tarik kotak tempat tanda tangan digital, atau klik untuk ukuran bawaan.",
 }
 
 MARKUP_TOOL = {"stabilo": "highlight", "garis_bawah": "underline", "coret": "strikeout"}
 TOOL_HINTS_NAMES = {"stabilo": "Stabilo", "garis_bawah": "Garis bawah", "coret": "Coret"}
-DRAG_RECT_TOOLS = {"tutup_putih", "kotak", "elips", "gambar", "hapus_area", "stempel", "tautan", "potong"}
+DRAG_RECT_TOOLS = {"tutup_putih", "kotak", "elips", "gambar", "hapus_area", "stempel", "tautan", "potong",
+                   "ttd_digital"}
 CLICK_TOOLS = ("tangan", "teks")  # alat yang mengisi formulir dan membuka tautan saat diklik
 ANNOT = pymupdf.PDF_PERM_ANNOTATE
 
@@ -130,6 +133,7 @@ class DocView(ttk.Frame):
         self.fields = FieldEditor(self)
         self.click = None
         self._annot_page = None
+        self.signed = signing.signed_count(document.doc)
         self._build()
 
     @property
@@ -254,7 +258,7 @@ class DocView(ttk.Frame):
         if pno is not None:
             disp = self._to_display(pno, cx, cy)
             hot = self.hot.link_at(pno, disp) if tool == "tautan" else (
-                self.hot.field_at(pno, disp) or self.hot.link_at(pno, disp))
+                self.hot.field_at(pno, disp) or self.hot.sig_at(pno, disp) or self.hot.link_at(pno, disp))
         if hot is not None:
             self.canvas.configure(cursor="hand2")
         else:
@@ -570,6 +574,14 @@ class DocView(ttk.Frame):
                 if field is not None:
                     self.fields.activate(pno, field, e)
                     return "break"
+                sig = self.hot.sig_at(pno, disp)
+                if sig is not None:
+                    name, rect, signed = sig
+                    if signed:
+                        self.after_idle(lambda: self.app.verify_signatures(self, focus=name))
+                    else:
+                        self.after_idle(lambda: self.app.sign_here(self, pno, rect, field=name))
+                    return "break"
                 link = self.hot.link_at(pno, disp)
                 if link is not None:
                     self.click = (e.x, e.y, link)
@@ -733,6 +745,15 @@ class DocView(ttk.Frame):
                     link = self.hot.link_at(pno, start)
                     if link is not None:
                         self._link_menu(pno, link, e)
+            elif tool == "ttd_digital":
+                if not big_enough:
+                    w, h = min(230, page.rect.width * 0.45), 78
+                    rect = pymupdf.Rect(start.x - w / 2, start.y - h / 2, start.x + w / 2, start.y + h / 2)
+                    rect = rect + (max(0, -rect.x0), max(0, -rect.y0), max(0, -rect.x0), max(0, -rect.y0))
+                    rect = rect - (max(0, rect.x1 - page.rect.x1), max(0, rect.y1 - page.rect.y1),
+                                   max(0, rect.x1 - page.rect.x1), max(0, rect.y1 - page.rect.y1))
+                del page
+                self.after_idle(lambda: self.app.sign_here(self, pno, rect))
             elif tool == "potong" and big_enough:
                 if rect.width < E.MIN_CROP or rect.height < E.MIN_CROP:
                     self.app.set_status("Kotak terlalu kecil. Sisakan paling sedikit 1,3 cm di setiap sisi.")

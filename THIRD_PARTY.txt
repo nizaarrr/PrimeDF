@@ -48,6 +48,14 @@ Pustaka konversi Word dan Excel
 comtypes 1.5.0 (MIT) - https://github.com/enthought/comtypes
   Hanya di Windows, untuk meminjam Microsoft Office yang terpasang saat membuat PDF dari Word, Excel, dan PowerPoint.
 
+Pustaka tanda tangan digital
+  pyHanko 0.38.2 dan pyhanko-certvalidator (MIT) - https://github.com/MatthiasValvekens/pyHanko
+  cryptography (Apache License 2.0 atau BSD 3-Clause) - https://github.com/pyca/cryptography
+  asn1crypto dan oscrypto (MIT) - https://github.com/wbond/asn1crypto, https://github.com/wbond/oscrypto
+  aiohttp (Apache License 2.0 dan MIT), tzlocal (MIT), uritools (MIT), certifi (MPL 2.0),
+  dipasang sebagai ketergantungan pyHanko. PrimeDF tidak memakai fitur jaringan pustaka-pustaka ini:
+  pemeriksaan tanda tangan berjalan dengan pengambilan data daring dimatikan.
+
 Python dan Tkinter
   Lisensi: Python Software Foundation License
   https://www.python.org/

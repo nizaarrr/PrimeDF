@@ -43,6 +43,20 @@ class HotSpots:
             self.cache[key] = (fields, links)
         return self.cache[key]
 
+    def sig_at(self, pno: int, disp: pymupdf.Point) -> Optional[tuple]:
+        key = (self.view.generation, pno, "sig")
+        if key not in self.cache:
+            page = self.view.doc[pno]
+            try:
+                self.cache[key] = F.signature_fields(page)
+            except Exception:  # noqa: BLE001
+                self.cache[key] = []
+            del page
+        for item in self.cache[key]:
+            if item[1].contains(disp):
+                return item
+        return None
+
     def field_at(self, pno: int, disp: pymupdf.Point) -> Optional[F.Field]:
         for f in self.get(pno)[0]:
             if f.rect.contains(disp):

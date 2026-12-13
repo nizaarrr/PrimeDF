@@ -105,6 +105,18 @@ def set_choice(page: pymupdf.Page, xref: int, value: str) -> None:
     w.update()
 
 
+def signature_fields(page: pymupdf.Page) -> list[tuple[str, pymupdf.Rect, bool]]:
+    """Kolom tanda tangan digital: (nama, kotak tampilan, sudah ditandatangani)."""
+    doc = page.parent
+    out = []
+    for w in page.widgets(types=[pymupdf.PDF_WIDGET_TYPE_SIGNATURE]):
+        r = E.to_display_rect(page, w.rect)
+        if r.is_empty:
+            continue  # tanda tangan tak tampak
+        out.append((w.field_name or "", r, doc.xref_get_key(w.xref, "V")[0] != "null"))
+    return out
+
+
 def count_fields(doc: pymupdf.Document) -> int:
     return sum(1 for p in doc for w in p.widgets() if w.field_type in FILLABLE)
 

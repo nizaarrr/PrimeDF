@@ -25,6 +25,8 @@ import forms as F
 from docview import TOOL_HINTS, DocView, wheel_steps
 import printing
 from protect import ProtectDialog
+import signing
+from signui import CompareDialog, IdManager, SignDialog, VerifyDialog
 import stamps
 from convertui import ConvertDialog, open_external
 from createui import CreatePdfDialog
@@ -524,6 +526,13 @@ class App:
                                        tip="Simpan salinan tanpa password dan tanpa batasan")
         self.perm_btn = self._btn(g, "Buka izin", self.unlock_permissions, icon="permissions",
                                   tip="Masukkan password pemilik untuk membuka batasan di sesi ini")
+        g = self._group(t, "Tanda tangan digital")
+        self._tool(g, "Tandatangani", "ttd_digital", icon="sign_doc",
+                   tip="Tarik kotak tempat tanda tangan digital bersertifikat")
+        self._btn(g, "Periksa", lambda: self._view_do(lambda v: self.verify_signatures(v)), icon="verify",
+                  tip="Periksa keabsahan tanda tangan digital di dokumen ini")
+        self._btn(g, "ID digital", self.manage_ids, needs_doc=False, icon="certificate",
+                  tip="Buat, impor, atau bagikan ID digital")
 
         t = tab("Alat")
         g = self._group(t, "Konversi")
@@ -533,6 +542,9 @@ class App:
                   tip="Ambil tabel PDF ke Excel (.xlsx)")
         self._btn(g, "Ke gambar", lambda: self.convert_current("image"), icon="to_image",
                   tip="Simpan halaman sebagai PNG atau JPG")
+        g = self._group(t, "Bandingkan")
+        self._btn(g, "Bandingkan dokumen", self.compare_current, icon="compare",
+                  tip="Bandingkan teks dokumen ini dengan versi lain")
         g = self._group(t, "Dokumen ini")
         self._btn(g, "Kompres", self.compress_current, icon="compress", tip="Simpan versi berukuran lebih kecil")
         self._btn(g, "OCR", self.ocr_current, icon="ocr", tip="Jadikan halaman hasil scan bisa dicari dan disalin")
@@ -716,7 +728,8 @@ class App:
         v = self.view
         has = v is not None
         if has and not self.status_right.winfo_manager():
-            self.status_right.pack(side="right")
+            # Dikemas lebih dulu agar pesan status yang panjang terpotong, bukan menghimpit kotak halaman dan zoom.
+            self.status_right.pack(side="right", before=self.status_lbl)
         elif not has and self.status_right.winfo_manager():
             self.status_right.pack_forget()
         for w in self.doc_widgets:
@@ -872,6 +885,8 @@ class App:
         self.recent = [path] + [p for p in self.recent if not same_file(p, path)]
         save_recent(self.recent)
         note = f"Membuka {document.title}: {document.doc.page_count} halaman."
+        if view.signed:
+            note += f" Berisi {view.signed} tanda tangan digital; klik tanda tangannya untuk memeriksa."
         denied = document.denied()
         if denied:
             note += " Pembuat dokumen tidak mengizinkan " + ", ".join(denied) + "."
@@ -953,6 +968,15 @@ class App:
         if v is None or self.worker.busy:
             return False
         self.commit_edits()
+        if v.signed:
+            if not v.document.dirty:
+                self.set_status("Tidak ada perubahan. Berkas bertanda tangan dibiarkan utuh.")
+                return True
+            if messagebox.askokcancel(core.APP_NAME, "Dokumen ini ditandatangani secara digital. Menyimpan perubahan "
+                                                     "membuat tanda tangannya tidak sah lagi. Simpan ke berkas baru "
+                                                     "agar berkas bertanda tangan tetap utuh?", parent=self.root):
+                self.save_as()
+            return False
         try:
             v.document.save()
             v.after_save()
@@ -977,6 +1001,10 @@ class App:
         self.commit_edits()
         path = self._ask_save_path(v, "", "Simpan sebagai")
         if not path:
+            return
+        if v.signed and v.document.path and same_file(v.document.path, path):
+            messagebox.showwarning(core.APP_NAME, "Menimpa berkas bertanda tangan membuat tanda tangannya tidak sah. "
+                                                  "Pilih nama lain.", parent=self.root)
             return
         if any(o is not v and o.document.path and same_file(o.document.path, path) for o in self.views):
             messagebox.showwarning(core.APP_NAME, "Berkas itu sedang terbuka di tab lain. Pilih nama lain.",
@@ -1397,6 +1425,158 @@ class App:
         self.worker.run(job, done, err, self._on_progress, cancelled)
 
     # Header, footer, watermark, stempel
+
+    # Tanda tangan digital dan perbandingan
+
+    def manage_ids(self):
+        IdManager(self.root)
+
+    def _original_bytes(self, v) -> Optional[bytes]:
+        """Isi berkas di disk. Tanda tangan hanya bisa diperiksa dan ditambah pada byte aslinya."""
+        if not v.document.path or not os.path.exists(v.document.path):
+            return None
+        with open(v.document.path, "rb") as f:
+            return f.read()
+
+    def verify_signatures(self, v, focus: Optional[str] = None):
+        if v is None:
+            return
+        data = self._original_bytes(v)
+        if data is None or not v.signed:
+            self.set_status("Dokumen ini tidak berisi tanda tangan digital.")
+            return
+        self.set_status("Memeriksa tanda tangan…")
+        self.root.update_idletasks()
+        try:
+            statuses = signing.verify(data)
+        except Exception as ex:  # noqa: BLE001
+            self.report_error("Tanda tangan tidak bisa diperiksa.", ex)
+            return
+        if not statuses:
+            self.set_status("Kolom tanda tangan di dokumen ini belum ditandatangani.")
+            return
+        good = sum(1 for st in statuses if st.level == "sah")
+        self.set_status(f"{good} dari {len(statuses)} tanda tangan sah.")
+        note = ("Yang diperiksa adalah berkas yang tersimpan; perubahan yang belum disimpan tidak ikut diperiksa."
+                if v.document.dirty else "")
+        VerifyDialog(self.root, statuses, note, v.go_to, focus)
+
+    def sign_here(self, v, pno: int, rect, field: Optional[str] = None):
+        if v is None or self.worker.busy:
+            return
+        self.commit_edits()
+        if v.document.encrypted:
+            messagebox.showinfo(core.APP_NAME, "Dokumen berpassword belum bisa ditandatangani. Simpan salinan tanpa "
+                                               "password dulu (tab Lindungi, Buka kunci), lalu tandatangani salinan "
+                                               "itu.", parent=self.root)
+            return
+        if v.signed and v.document.dirty:
+            messagebox.showinfo(core.APP_NAME, "Dokumen ini sudah ditandatangani dan punya perubahan yang belum "
+                                               "disimpan. Urungkan perubahan itu dulu agar tanda tangan yang ada tetap "
+                                               "sah, lalu tandatangani lagi.", parent=self.root)
+            return
+        opt = SignDialog(self.root, has_box=True).result
+        if not opt:
+            return
+        base = os.path.splitext(v.document.title)[0]
+        target = filedialog.asksaveasfilename(
+            parent=self.root, title="Simpan dokumen bertanda tangan", defaultextension=".pdf", filetypes=PDF_TYPES,
+            initialdir=os.path.dirname(v.document.path) if v.document.path else None,
+            initialfile=f"{base}_ditandatangani.pdf")
+        if not target:
+            return
+        if v.document.path and same_file(v.document.path, target):
+            messagebox.showwarning(core.APP_NAME, "Simpan ke berkas baru agar dokumen aslinya tetap ada.",
+                                   parent=self.root)
+            return
+        original = self._original_bytes(v) if not v.document.dirty else None
+        data = original or v.doc.tobytes(garbage=3, deflate=True)
+        name = field or signing.next_field_name(v.doc)
+        spec = signing.SignSpec(pno=pno, rect=rect if opt["visible"] or field else None, reason=opt["reason"],
+                                location=opt["location"], image_path=opt["image"], existing=bool(field))
+        self._busy(True, "Menandatangani…")
+
+        def job(progress, cancel):
+            signed = signing.sign(data, opt["id"], opt["signer"], spec, name)
+            with open(target, "wb") as f:
+                f.write(signed)
+            return target
+
+        def done(path):
+            self._busy(False)
+            self.open_path(path)
+            self.set_status(f"Ditandatangani sebagai {opt['id'].name}: {os.path.basename(path)}. "
+                            "Berkas asli tidak berubah.")
+
+        def err(e):
+            self._busy(False)
+            show_error(self.root, "Dokumen tidak bisa ditandatangani.", e)
+
+        self.worker.run(job, done, err, self._on_progress, lambda _: self._busy(False))
+
+    def compare_current(self):
+        v = self.view
+        if v is None or self.worker.busy or not self._permit(v, pymupdf.PDF_PERM_COPY):
+            return
+        self.commit_edits()
+        opt = CompareDialog(self.root, v.document.title).result
+        if not opt:
+            return
+        pw = None
+        try:
+            core.open_pdf(opt["path"]).close()
+        except core.PasswordDiperlukan:
+            pw = ask_password(self.root, opt["path"])
+            if pw is None:
+                return
+        except Exception as ex:  # noqa: BLE001
+            self.report_error("Berkas pembanding tidak bisa dibuka.", ex)
+            return
+        mine = v.doc.tobytes(garbage=0, encryption=pymupdf.PDF_ENCRYPT_NONE)
+        this_name, other_name = v.document.title, os.path.basename(opt["path"])
+        old_is_this = opt["role"] == "lama"
+        stem = lambda n: os.path.splitext(n)[0]  # noqa: E731
+        a, b = (this_name, other_name) if old_is_this else (other_name, this_name)
+        target = filedialog.asksaveasfilename(
+            parent=self.root, title="Simpan hasil perbandingan", defaultextension=".pdf", filetypes=PDF_TYPES,
+            initialdir=os.path.dirname(v.document.path) if v.document.path else None,
+            initialfile=f"Perbandingan {stem(a)} dan {stem(b)}.pdf")
+        if not target:
+            return
+        self._busy(True, "Membandingkan…")
+
+        def job(progress, cancel):
+            import compare
+            this = pymupdf.open("pdf", mine)
+            other = core.open_pdf(opt["path"], pw)
+            old, new = (this, other) if old_is_this else (other, this)
+            try:
+                report, summary = compare.build_report(old, new, a, b, opt["ignore_case"], progress, cancel)
+                core.save_pdf(report, target)
+                report.close()
+                return summary
+            finally:
+                this.close()
+                other.close()
+
+        def done(summary):
+            self._busy(False)
+            self.open_path(target)
+            if summary["changes"]:
+                self.set_status(f"{summary['changes']} perubahan: {summary['removed']} kata dihapus, "
+                                f"{summary['added']} kata ditambahkan.")
+            else:
+                self.set_status("Tidak ada perbedaan teks antara kedua dokumen.")
+
+        def err(e):
+            self._busy(False)
+            show_error(self.root, "Dokumen tidak bisa dibandingkan.", e)
+
+        def cancelled(_):
+            self._busy(False)
+            self.set_status("Perbandingan dibatalkan.")
+
+        self.worker.run(job, done, err, self._on_progress, cancelled)
 
     def reset_form(self):
         v = self.view

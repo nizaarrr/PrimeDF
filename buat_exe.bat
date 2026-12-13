@@ -30,6 +30,10 @@ echo [2/2] Membuat aplikasi. Proses ini bisa memakan waktu beberapa menit ...
     --collect-submodules pdf2docx ^
     --hidden-import openpyxl ^
     --collect-submodules comtypes ^
+    --collect-all pyhanko ^
+    --collect-all pyhanko_certvalidator ^
+    --collect-submodules oscrypto ^
+    --collect-submodules asn1crypto ^
     app.py
 if errorlevel 1 goto :gagal
 
