@@ -135,7 +135,7 @@ def test_text_blocks():
     blocks = E.text_blocks(page)
     assert len(blocks) == 2, [b.text for b in blocks]
     para = E.block_at(blocks, page.search_for("Cianjur")[0].tl + (1, 1))
-    assert para.text.startswith("Kepada Yth. Bapak Budi Santoso\nDi tempat"), para.text
+    assert para.text.startswith("Kepada Yth. Bapak Budi Santoso\nDi tempat"), ascii(para.text[:60])
     assert "dibungkus otomatis oleh" in para.text and "\n" not in para.text.split("\n", 1)[1], \
         "baris yang terbungkus otomatis harus disambung kembali menjadi satu paragraf"
     with d.op("edit paragraf"):
