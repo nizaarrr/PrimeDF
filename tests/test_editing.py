@@ -355,8 +355,9 @@ def test_clear_area():
     E.clear_area(p2, (r.x0 - 1, r.y0 - 1, r.x1 + 1, r.y1 + 1))
     t2 = plain(p2.get_text("text"))
     assert "Cianjur" not in t2, t2
-    assert "Kepada Yth. Bapak Budi Santoso" in t2 and "panjang untuk dibungkus" in t2, \
-        "baris di atas dan di bawah area tidak boleh terpotong: " + ascii(t2) + " " + str(r)
+    # Letak pemenggalan baris bergantung pada huruf serif yang ada (DejaVu di Linux, Times di Windows).
+    assert "Kepada Yth. Bapak Budi Santoso" in t2 and "panjang untuk" in t2 and "dibungkus otomatis" in t2, \
+        "baris di atas dan di bawah area tidak boleh terpotong: " + ascii(t2)
     d2.close()
     d.close()
     print("OK hapus isi area tanpa kotak hitam")
