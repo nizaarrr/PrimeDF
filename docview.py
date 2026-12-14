@@ -36,7 +36,8 @@ IMAGE_TYPES = [("Gambar", "*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff"), ("Semu
 TOOL_HINTS = {
     "tangan": "Tarik halaman untuk menggeser tampilan. Klik kolom formulir untuk mengisinya, klik tautan untuk membukanya.",
     "teks": "Tarik di atas teks untuk memilihnya. Ctrl+C menyalin; klik kanan untuk stabilo atau coret.",
-    "objek": "Klik anotasi untuk memilihnya, tarik untuk memindah, klik ganda untuk mengubah teksnya, Delete untuk menghapus.",
+    "objek": "Klik stabilo, catatan, bentuk, stempel, atau tutup putih untuk memilihnya. Tarik untuk memindah, "
+             "Delete untuk menghapus. Teks dan gambar asli halaman disunting lewat Edit.",
     "edit": "Klik teks untuk mengetik, seret untuk memilih teks, seret pegangan di kiri atas blok untuk memindahnya. "
             "Klik gambar untuk memilih; Delete menghapus.",
     "tambah_teks": "Klik di halaman lalu langsung ketik. Format huruf ada di tab Format teks yang muncul.",
@@ -45,7 +46,8 @@ TOOL_HINTS = {
     "poligon": "Klik titik-titik sudutnya, lalu klik ganda atau tekan Enter untuk selesai. Esc membatalkan.",
     "garis_berantai": "Klik titik-titik garisnya, lalu klik ganda atau tekan Enter untuk selesai. Esc membatalkan.",
     "gambar": "Klik atau tarik kotak di halaman, lalu pilih berkas gambar (misalnya tanda tangan).",
-    "tutup_putih": "Tarik kotak untuk menutup area dengan warna putih. Ini bukan redaksi.",
+    "tutup_putih": "Tarik kotak untuk menutup tampilan area dengan warna putih. Tutupan bisa dipilih lagi untuk "
+                   "dipindah atau dihapus. Ini bukan redaksi: isinya tetap ada di berkas.",
     "hapus_area": "Tarik kotak untuk menghapus isi area itu: teks, bagian gambar, dan garis di dalamnya.",
     "stabilo": "Tarik di atas teks untuk memberi stabilo.",
     "garis_bawah": "Tarik di atas teks untuk memberi garis bawah.",
@@ -77,10 +79,13 @@ else:
                       "sw": "bottom_left_corner", "n": "sb_v_double_arrow", "s": "sb_v_double_arrow",
                       "w": "sb_h_double_arrow", "e": "sb_h_double_arrow"}
 CLICK_TOOLS = ("tangan", "teks")
+SELECT_TOOLS = ("objek",) + SHAPE_TOOLS + ("stempel", "tutup_putih")  # alat yang menampilkan pegangan ubah ukuran
 DONE_NOTES = {"stabilo": "Stabilo ditambahkan.", "garis_bawah": "Garis bawah ditambahkan.", "coret": "Coretan ditambahkan.",
               "kotak": "Kotak ditambahkan.", "elips": "Elips ditambahkan.", "garis": "Garis ditambahkan.",
               "panah": "Panah ditambahkan.", "pena": "Coretan pena ditambahkan.", "catatan": "Catatan ditempel.",
-              "stempel": "Stempel ditempel.", "gambar": "Gambar disisipkan.", "tutup_putih": "Area ditutup putih.",
+              "stempel": "Stempel ditempel.", "gambar": "Gambar disisipkan.",
+              "tutup_putih": "Area ditutup putih. Tarik pegangannya untuk mengubah ukuran, Delete untuk membukanya lagi. "
+                             "Isi di bawahnya tetap ada; untuk NIK, NPWP, dan data rahasia lain pakai Redaksi permanen.",
               "awan": "Awan ditambahkan.", "panah_dua": "Panah dua arah ditambahkan."}  # alat yang mengisi formulir dan membuka tautan saat diklik
 ANNOT = pymupdf.PDF_PERM_ANNOTATE
 
@@ -397,7 +402,7 @@ class DocView(ttk.Frame):
             self.canvas.delete("rubber")
             self.canvas.create_line(*last, cx, cy, fill=DANGER, width=1, dash=(4, 2), tags=("ov", "rubber"))
             return
-        if tool in ("objek",) + SHAPE_TOOLS + ("stempel",) and self.sel_annot:
+        if tool in SELECT_TOOLS and self.sel_annot:
             cx, cy = self._event_xy(e)
             h = self._handle_at(cx, cy)
             if h:
@@ -712,6 +717,7 @@ class DocView(ttk.Frame):
                 c.create_oval(pts[i] - 3, pts[i + 1] - 3, pts[i] + 3, pts[i + 1] + 3, fill=DANGER, outline="",
                               tags=("ov", "poly"))
         self.app.shape_bar.refresh(self)
+        self.app.update_selection_buttons(self)
         if self.app.tool.get() == "edit":
             self.content.draw(visible)
         c.tag_raise("editor")
@@ -922,7 +928,7 @@ class DocView(ttk.Frame):
                 self.clear_selection()
             return
         disp = self._to_display(pno, cx, cy)
-        handle = self._handle_at(cx, cy) if tool in ("objek",) + SHAPE_TOOLS + ("stempel",) else None
+        handle = self._handle_at(cx, cy) if tool in SELECT_TOOLS else None
         if handle:
             annot = self._annot(self.sel_annot)
             self.drag = {"pno": self.sel_annot[0], "start": disp, "cstart": (cx, cy), "moved": False,
@@ -940,8 +946,22 @@ class DocView(ttk.Frame):
         elif tool == "objek":
             page = self.doc[pno]
             annot = E.annot_at(page, E.to_page_point(page, disp))
-            self.sel_annot = (pno, annot.xref) if annot is not None else None
+            xref, label = (annot.xref, E.annot_label(annot)) if annot is not None else (None, None)
+            del annot, page
+            if xref is None:
+                lifted = self._lift_old_whiteout(pno, disp)
+                if lifted is not None:
+                    xref, label = lifted.xref, E.annot_label(lifted)
+            self.sel_annot = (pno, xref) if xref is not None else None
             self.sel_pno, self.sel_words = None, []
+            if xref is not None:
+                self.app.set_status(f"{label.capitalize()} dipilih. Tarik untuk memindah, Delete untuk menghapus.")
+            elif self.content._hit(pno, disp) is not None:
+                self.app.set_status("Ini teks atau gambar asli halaman, bukan anotasi. Klik ganda untuk "
+                                    "menyuntingnya dengan Edit.")
+            else:
+                self.app.set_status("Tidak ada anotasi di sini. Klik stabilo, catatan, bentuk, stempel, "
+                                    "atau tutup putih untuk memilihnya.")
             self._draw_overlays()
             self.app.on_view_changed(self)
         elif tool == "pena":
@@ -1058,7 +1078,7 @@ class DocView(ttk.Frame):
                 box = SH.display_box(annot.parent, annot)
                 del annot
                 self.reshape_selected(box + (end.x - start.x, end.y - start.y, end.x - start.x, end.y - start.y),
-                                      "Pindah " + SH.LABELS.get(self._annot(self.sel_annot).type[1], "anotasi"))
+                                      "Pindah " + SH.label(self._annot(self.sel_annot)))
             elif tool == "objek" and drag["moved"] and self.sel_annot:
                 annot = self._annot(self.sel_annot)
                 if annot is not None and E.can_move(annot):
@@ -1118,8 +1138,10 @@ class DocView(ttk.Frame):
                 else:
                     self.crop(pno, rect)
             elif tool == "tutup_putih" and big_enough:
-                with self.document.op("Tutup putih"):
-                    E.whiteout(self.doc[pno], rect)
+                with self.document.op("Tutup putih", need=ANNOT):
+                    annot = E.whiteout(self.doc[pno], rect)
+                    self.sel_annot = (pno, annot.xref)
+                    del annot
                 self.changed()
             elif tool == "hapus_area" and big_enough:
                 with self.document.op("Hapus isi area"):
@@ -1180,14 +1202,43 @@ class DocView(ttk.Frame):
         if pno is None:
             return
         page = self.doc[pno]
-        annot = E.annot_at(page, E.to_page_point(page, self._to_display(pno, cx, cy)))
+        disp = self._to_display(pno, cx, cy)
+        annot = E.annot_at(page, E.to_page_point(page, disp))
         if annot is not None:
             self.sel_annot = (pno, annot.xref)
-            self.edit_selected_annot()
+            if annot.type[1] in ("FreeText", "Text"):
+                self.edit_selected_annot()
+            return
+        if self.content._hit(pno, disp) is not None:
+            # Teks dan gambar asli halaman bukan anotasi: buka di mode Edit, tepat di titik yang diklik.
+            self.app.tool.set("edit")
+            self.after_idle(lambda: (self.content.press(e), self.content.release(e)))
+
+    def _lift_old_whiteout(self, pno: int, disp):
+        """Tutup putih dari versi 0.5.0 ke bawah tergambar di isi halaman. Bila diklik, jadikan objek."""
+        try:
+            page = self.doc[pno]
+            ppt = E.to_page_point(page, disp)
+            if not any(ppt in h[3] for h in E.old_whiteouts(page)):
+                return None
+            del page
+            with self.document.op("Angkat tutup putih lama", need=ANNOT):
+                annot = E.lift_old_whiteout(self.doc[pno], disp)
+                if annot is None:
+                    raise LookupError
+                xref = annot.xref
+        except LookupError:
+            return None
+        except Exception as ex:  # noqa: BLE001
+            self.app.report_error("Tutup putih lama tidak bisa diangkat.", ex)
+            return None
+        self.changed()
+        return self._annot((pno, xref))
 
     def edit_selected_annot(self):
         annot = self._annot(self.sel_annot) if self.sel_annot else None
         if annot is None:
+            self.app.set_status("Pilih dulu catatan atau kotak teks dengan alat Pilih, lalu klik Ubah.")
             return
         kind = annot.type[1]
         if kind not in ("FreeText", "Text"):
@@ -1215,6 +1266,7 @@ class DocView(ttk.Frame):
 
     def delete_selected_annot(self):
         if not self.sel_annot:
+            self.app.set_status("Belum ada yang terpilih. Klik objeknya dengan alat Pilih, lalu tekan Hapus atau Delete.")
             return
         pno, xref = self.sel_annot
         annot = self._annot(self.sel_annot)
@@ -1311,6 +1363,8 @@ class DocView(ttk.Frame):
         """Ganti warna anotasi terpilih. kinds membatasi jenis yang diubah oleh tombol warna tertentu."""
         annot = self._annot(self.sel_annot) if self.sel_annot else None
         if annot is None or (kinds and annot.type[1] not in kinds):
+            return False
+        if kinds and E.is_whiteout(annot) and "Whiteout" not in kinds:
             return False
         pno, xref = self.sel_annot
         label = E.annot_label(annot)

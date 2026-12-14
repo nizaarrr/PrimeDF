@@ -8,7 +8,7 @@ from typing import Optional
 
 import pymupdf
 
-from editing import _rgb, to_display_rect, to_page_point, to_page_rect
+from editing import _rgb, is_whiteout, set_whiteout_fill, to_display_rect, to_page_point, to_page_rect
 
 # Jenis anotasi yang dianggap bentuk dan bisa diatur lewat tab Format bentuk.
 VECTOR = {"Line", "PolyLine", "Polygon", "Ink"}
@@ -29,7 +29,17 @@ END_CODE = {k: c for k, _l, c in ENDS}
 END_KEY = {c: k for k, _l, c in ENDS}
 
 LABELS = {"Square": "kotak", "Circle": "elips", "Line": "garis", "PolyLine": "garis berantai",
-          "Polygon": "poligon", "Ink": "coretan pena", "Stamp": "stempel", "FreeText": "kotak teks"}
+          "Polygon": "poligon", "Ink": "coretan pena", "Stamp": "stempel", "FreeText": "kotak teks",
+          "Whiteout": "tutup putih"}
+
+
+def kind_of(annot: pymupdf.Annot) -> str:
+    """Jenis untuk tab Format bentuk. Tutup putih dibedakan dari kotak biasa."""
+    return "Whiteout" if is_whiteout(annot) else annot.type[1]
+
+
+def label(annot: pymupdf.Annot) -> str:
+    return LABELS.get(kind_of(annot), "anotasi")
 
 
 def _hex(rgb) -> Optional[str]:
@@ -69,6 +79,10 @@ def style_of(annot: pymupdf.Annot) -> ShapeStyle:
 
 def apply_style(annot: pymupdf.Annot, st: ShapeStyle) -> None:
     kind = annot.type[1]
+    if is_whiteout(annot):
+        # Tutup putih tidak bergaris dan tidak tembus pandang; hanya warna isinya yang boleh berubah.
+        set_whiteout_fill(annot, st.fill)
+        return
     if kind == "Stamp":
         annot.set_opacity(st.opacity)
         annot.update()

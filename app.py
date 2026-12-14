@@ -464,6 +464,8 @@ class App:
         g = self._group(t, "Alat")
         self._tool(g, "Tangan", "tangan", icon="hand", tip="Geser halaman")
         self._tool(g, "Pilih teks", "teks", icon="select_text")
+        self._tool(g, "Pilih objek", "objek", icon="select_object",
+                   tip="Pilih stabilo, catatan, bentuk, stempel, atau tutup putih untuk dipindah, diubah, atau dihapus")
         self._tool(g, "Edit", "edit", icon="edit_content", tip="Edit teks dan gambar langsung di halaman")
         g = self._group(t, "Tampilan")
         self._btn(g, "Lebar halaman", lambda: self._view_do(lambda v: v.fit("width")), icon="fit_width",
@@ -489,16 +491,19 @@ class App:
         g = self._group(t, "Tambah")
         self._tool(g, "Teks", "tambah_teks", icon="add_text", tip="Tambah kotak teks baru")
         self._tool(g, "Gambar", "gambar", icon="add_image", tip="Sisipkan gambar atau tanda tangan")
-        g = self._group(t, "Hapus")
-        self._tool(g, "Hapus isi area", "hapus_area", icon="erase_area")
+        g = self._group(t, "Hapus & tutup")
+        self._tool(g, "Hapus isi area", "hapus_area", icon="erase_area",
+                   tip="Hapus permanen teks, gambar, dan garis di dalam kotak yang ditarik")
         self._tool(g, "Tutup putih", "tutup_putih", icon="whiteout",
-                   tip="Tutup tampilan dengan kotak putih (bukan redaksi)")
-        g = self._group(t, "Anotasi")
-        self._tool(g, "Pilih", "objek", icon="select_object", tip="Pilih, pindah, atau ubah anotasi")
-        self._btn(g, "Ubah", lambda: self._view_do(lambda v: v.edit_selected_annot()), icon="annot_edit",
-                  tip="Ubah isi anotasi terpilih")
-        self._btn(g, "Hapus", lambda: self._view_do(lambda v: v.delete_selected_annot()), icon="delete",
-                  tip="Hapus anotasi terpilih (Delete)")
+                   tip="Tutup tampilan dengan kotak putih yang bisa dipindah atau dihapus lagi (bukan redaksi)")
+        g = self._group(t, "Objek terpilih")
+        self._tool(g, "Pilih", "objek", icon="select_object",
+                   tip="Pilih stabilo, catatan, bentuk, stempel, atau tutup putih")
+        self.sel_edit_btn = self._btn(g, "Ubah isi", lambda: self._view_do(lambda v: v.edit_selected_annot()),
+                                      icon="annot_edit", tip="Ubah tulisan catatan atau kotak teks terpilih",
+                                      needs_doc=False)
+        self.sel_del_btn = self._btn(g, "Hapus", lambda: self._view_do(lambda v: v._delete_key()),
+                                     icon="delete", tip="Hapus objek atau gambar terpilih (Delete)", needs_doc=False)
         g = self._group(t, "Teks baru")
         ttk.Label(g, text="Ukuran", style="Ribbon.TLabel").pack(side="left", padx=(4, 2))
         ttk.Spinbox(g, from_=6, to=72, textvariable=self.font_size, width=4).pack(side="left", padx=(0, 4))
@@ -820,6 +825,7 @@ class App:
                 w.state(["!disabled"] if has else ["disabled"])
             except tk.TclError:
                 pass
+        self.update_selection_buttons(v)
         if self.worker.busy:
             return
         self.q_save.state(["!disabled"] if has else ["disabled"])
@@ -833,6 +839,17 @@ class App:
         if has:
             title = f"{'* ' if v.document.dirty else ''}{v.document.title} · {core.APP_NAME}"
         self.root.title(title)
+
+    def update_selection_buttons(self, view: Optional[DocView] = None) -> None:
+        """Ubah isi dan Hapus hanya aktif bila ada objek terpilih, agar tidak terkesan tombol mati."""
+        v = view or self.view
+        if v is not self.view or not hasattr(self, "sel_del_btn"):
+            return
+        annot = v._annot(v.sel_annot) if v is not None and v.sel_annot else None
+        kind = annot.type[1] if annot is not None else None
+        image = v is not None and self.tool.get() == "edit" and v.content.sel_image is not None
+        self.sel_del_btn.state(["!disabled"] if annot is not None or image else ["disabled"])
+        self.sel_edit_btn.state(["!disabled"] if kind in ("FreeText", "Text") else ["disabled"])
 
     def on_view_changed(self, view: DocView):
         if view is not self.view:

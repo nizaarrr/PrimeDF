@@ -290,9 +290,73 @@ def default_image_rect(page: pymupdf.Page, display_point, image_path: str, max_w
     return pymupdf.Rect(p.x, p.y, p.x + w, p.y + h)
 
 
-def whiteout(page: pymupdf.Page, display_rect) -> None:
-    """Menutup area dengan kotak putih. Ini bukan redaksi: isi di bawahnya tetap ada di berkas."""
-    page.draw_rect(to_page_rect(page, display_rect), color=None, fill=(1, 1, 1), overlay=True)
+WHITEOUT_SUBJECT = "Tutup putih"
+
+
+def is_whiteout(annot) -> bool:
+    try:
+        return annot.type[1] == "Square" and (annot.info or {}).get("subject") == WHITEOUT_SUBJECT
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _whiteout_annot(page: pymupdf.Page, page_rect, fill="#ffffff") -> pymupdf.Annot:
+    annot = page.add_rect_annot(pymupdf.Rect(page_rect).normalize())
+    annot.set_colors(stroke=[], fill=_rgb(fill))
+    annot.set_border(width=0)
+    annot.set_info(subject=WHITEOUT_SUBJECT, title=WHITEOUT_SUBJECT)
+    annot.update()
+    return annot
+
+
+def whiteout(page: pymupdf.Page, display_rect, fill="#ffffff") -> pymupdf.Annot:
+    """Menutup area dengan kotak putih yang tetap bisa dipilih, dipindah, dan dihapus.
+    Ini bukan redaksi: isi di bawahnya tetap ada di berkas."""
+    return _whiteout_annot(page, to_page_rect(page, display_rect), fill)
+
+
+def set_whiteout_fill(annot: pymupdf.Annot, fill) -> None:
+    annot.set_colors(stroke=[], fill=_rgb(fill or "#ffffff"))
+    annot.set_border(width=0)
+    annot.set_opacity(1.0)
+    annot.update()
+
+
+# Sampai versi 0.5.0, Tutup putih digambar langsung ke isi halaman sebagai "q 1 1 1 rg x y w h re f Q"
+# (urutannya bisa berbeda setelah disimpan). Pola ini dikenali agar tutupan lama bisa diangkat lagi.
+_N = rb"(-?\d+(?:\.\d+)?|-?\.\d+)"
+_OLD_WHITEOUT = re.compile(rb"(?<![A-Za-z])q\s+(1 1 1 rg\s+)?" + _N + rb"\s+" + _N + rb"\s+" + _N + rb"\s+" + _N
+                           + rb"\s+re\s+(?:h\s+)?(1 1 1 rg\s+)?f\s+Q")
+
+
+def old_whiteouts(page: pymupdf.Page) -> list:
+    """Tutup putih lama di halaman: daftar (xref isi, awal, akhir, kotak halaman)."""
+    doc = page.parent
+    found = []
+    limit = abs(page.rect) * 0.5   # kotak putih seukuran halaman biasanya latar dokumen, bukan tutupan
+    for xref in page.get_contents():
+        stream = doc.xref_stream(xref) or b""
+        for m in _OLD_WHITEOUT.finditer(stream):
+            if bool(m.group(1)) == bool(m.group(6)):   # warna putih harus disebut tepat sekali
+                continue
+            x, y, w, h = (float(m.group(i)) for i in range(2, 6))
+            r = (pymupdf.Rect(x, y, x + w, y + h) * page.transformation_matrix).normalize()
+            if 0 < abs(r) <= limit:
+                found.append((xref, m.start(), m.end(), r))
+    return found
+
+
+def lift_old_whiteout(page: pymupdf.Page, display_point) -> Optional[pymupdf.Annot]:
+    """Jadikan tutup putih lama di titik itu sebuah objek Tutup putih. None bila tidak ada."""
+    p = to_page_point(page, display_point)
+    hits = [h for h in old_whiteouts(page) if p in h[3]]
+    if not hits:
+        return None
+    xref, start, end, rect = hits[-1]   # yang terakhir digambar berada paling atas
+    doc = page.parent
+    stream = doc.xref_stream(xref)
+    doc.update_stream(xref, stream[:start] + stream[end:])
+    return _whiteout_annot(page, rect)
 
 
 def add_shape(page: pymupdf.Page, kind: str, display_rect, color="#C0392B", width: float = 1.5) -> pymupdf.Annot:
@@ -368,6 +432,9 @@ def set_annot_color(page: pymupdf.Page, annot: pymupdf.Annot, color) -> bool:
     """Ganti warna anotasi. Stempel dan jenis lain tanpa warna garis tidak diubah (False)."""
     kind = annot.type[1]
     rgb = _rgb(color)
+    if is_whiteout(annot):
+        set_whiteout_fill(annot, color)
+        return True
     if kind == "FreeText":
         annot.update(fontsize=_freetext_size(annot), text_color=rgb)
         return True
@@ -410,6 +477,8 @@ def move_annot(page: pymupdf.Page, annot: pymupdf.Annot, display_dx: float, disp
 
 
 def annot_label(annot: pymupdf.Annot) -> str:
+    if is_whiteout(annot):
+        return "tutup putih"
     return {
         "FreeText": "kotak teks", "Text": "catatan", "Square": "kotak", "Circle": "elips",
         "Line": "garis", "Ink": "coretan pena", "Highlight": "stabilo", "Underline": "garis bawah",

@@ -1,4 +1,4 @@
-# PrimeDF vers. 0.5.0
+# PrimeDF vers. 0.5.1
 
 PrimeDF adalah aplikasi untuk membaca dan menyunting PDF di Windows. Semua proses berjalan di komputer Anda. Aplikasi ini tidak mengirim berkas, teks, atau data apa pun ke internet, dan tidak memeriksa pembaruan secara otomatis. Internet hanya diperlukan untuk mengunduh pemasangnya.
 
@@ -46,7 +46,7 @@ Karena pemasang dan `PrimeDF.exe` tidak memiliki tanda tangan digital penerbit, 
 
 **Warna stabilo dan anotasi.** Di tab Ulas, tombol "Warna stabilo" berisi pilihan kuning, hijau, biru muda, merah muda, oranye, serta warna lain. Tombol "Warna" di kelompok Gaya mengatur warna garis bawah, coretan, catatan, bentuk, dan pena. Untuk mengganti warna anotasi yang sudah ada, klik kanan anotasinya lalu pilih "Warna", atau pilih anotasinya dengan alat "Pilih" lalu pilih warna dari tombol tadi. Stabilo pada beberapa kata sebaris dibuat menyambung, termasuk spasi di antaranya.
 
-**Menambah teks.** Pilih "Teks" di kelompok Tambah pada tab Edit, klik posisi di halaman, lalu langsung ketik di tempat itu. Tidak ada jendela terpisah: kotak ketik muncul di halaman, dan tab **Format teks** muncul di pita untuk mengatur jenis, ukuran, warna, tebal, miring, dan perataan huruf. Ukuran dan warna awalnya diatur di kelompok "Teks baru" pada tab Edit. Tekan Ctrl+Enter atau klik di luar kotak untuk menempatkan teks, Esc untuk membatalkan. Teks yang sudah ditempatkan menjadi bagian halaman dan bisa diubah lagi dengan alat Edit. Kotak teks dari versi PrimeDF sebelumnya (anotasi) tetap bisa dipindah, diubah isinya langsung di halaman (klik ganda), atau dihapus dengan alat "Pilih" di kelompok Anotasi.
+**Menambah teks.** Pilih "Teks" di kelompok Tambah pada tab Edit, klik posisi di halaman, lalu langsung ketik di tempat itu. Tidak ada jendela terpisah: kotak ketik muncul di halaman, dan tab **Format teks** muncul di pita untuk mengatur jenis, ukuran, warna, tebal, miring, dan perataan huruf. Ukuran dan warna awalnya diatur di kelompok "Teks baru" pada tab Edit. Tekan Ctrl+Enter atau klik di luar kotak untuk menempatkan teks, Esc untuk membatalkan. Teks yang sudah ditempatkan menjadi bagian halaman dan bisa diubah lagi dengan alat Edit. Kotak teks dari versi PrimeDF sebelumnya (anotasi) tetap bisa dipindah, diubah isinya langsung di halaman (klik ganda), atau dihapus dengan alat "Pilih" di kelompok Objek terpilih.
 
 **Menyunting teks dan gambar yang sudah ada.** Pilih "Edit teks & gambar" di tab Edit (juga tersedia di tab Beranda sebagai "Edit"). Setiap blok teks dan gambar di halaman diberi garis bantu putus-putus. Klik sebuah blok teks untuk membuka kotak penyuntingan tepat di atas teks tersebut dengan kursor di titik yang diklik, lalu ketik perubahan seperti menyunting dokumen biasa. Seret di atas teks untuk memilih sebagian teksnya. Tekan Ctrl+Enter atau klik di luar kotak untuk menerapkan, Esc untuk membatalkan.
 
@@ -62,7 +62,11 @@ Huruf hasil suntingan diambil dari huruf asli yang tertanam di PDF bila tertanam
 
 **Gambar dan tanda tangan.** Pilih "Gambar" di kelompok Tambah, klik atau tarik kotak di halaman, lalu pilih berkas gambar. Untuk tanda tangan, gunakan gambar PNG berlatar transparan agar menyatu dengan dokumen.
 
-**Tutup putih bukan redaksi.** "Tutup putih" hanya menutupi tampilan. Teks di bawahnya masih ada di dalam berkas dan bisa disalin orang lain. Untuk menghilangkan data secara permanen, gunakan "Redaksi permanen" di tab Lindungi.
+**Tutup putih.** Pilih "Tutup putih" di kelompok Hapus & tutup pada tab Edit, lalu tarik kotak di halaman. Kotak putih yang terbentuk adalah objek: setelah dibuat ia langsung terpilih, sehingga ukurannya bisa diubah lewat pegangan di pojok dan sisinya. Kapan saja, termasuk setelah berkas disimpan dan dibuka lagi, kotak itu bisa dipilih dengan alat "Pilih objek" (tab Beranda) atau "Pilih" (tab Edit) untuk dipindah, diganti warna isinya di tab Format bentuk bila latar halamannya tidak putih, atau dihapus dengan Delete maupun tombol Hapus. Tutup putih yang dibuat dengan PrimeDF 0.5.0 ke bawah tergambar langsung di halaman; klik sekali dengan alat Pilih untuk mengubahnya menjadi objek, lalu hapus atau pindah seperti biasa.
+
+**Tutup putih bukan redaksi.** "Tutup putih" hanya menutupi tampilan. Teks di bawahnya masih ada di dalam berkas dan bisa disalin orang lain, dan kotaknya bisa dihapus di aplikasi PDF mana pun. Untuk menghilangkan data seperti NIK atau NPWP secara permanen, gunakan "Hapus isi area" di tab Edit atau "Redaksi permanen" di tab Lindungi. Perlu diketahui juga bahwa "Whiteout" di Nitro PDF bekerja seperti "Hapus isi area", yaitu menghapus isi secara permanen.
+
+**Pilih, Ubah isi, dan Hapus.** Alat "Pilih" hanya memilih anotasi: stabilo, garis bawah, coretan, catatan, bentuk, stempel, dan tutup putih. Tombol "Ubah isi" dan "Hapus" baru aktif setelah ada yang terpilih; "Ubah isi" khusus untuk catatan dan kotak teks. Teks dan gambar asli halaman bukan anotasi, sehingga tidak bisa dipilih dengan alat ini: klik ganda pada teks atau gambar itu untuk langsung membukanya di mode Edit.
 
 **Redaksi permanen.** Simpan dokumen terlebih dahulu, lalu klik "Redaksi permanen" di tab Lindungi. Di jendela redaksi, centang jenis data yang dicari (NIK, NPWP 15 dan 16 digit, surel, nomor telepon), ketik kata atau frasa tambahan bila perlu, lalu klik "Cari data sensitif". Untuk data yang tidak terdeteksi otomatis, klik "Tandai area manual…". Terakhir, klik "Terapkan redaksi dan simpan…". Aplikasi menghapus teks dan piksel gambar di bawah kotak hitam, lalu memeriksa ulang berkas hasil. Berkas asli tidak diubah.
 

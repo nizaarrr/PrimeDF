@@ -73,7 +73,8 @@ def test_all_tools_on_rotated_page():
         E.add_ink(page, [(100, 500), (150, 520), (200, 500)])
         E.add_note(page, (60, 60), "catatan")
     kinds = sorted(a.type[1] for a in page.annots())
-    assert kinds == ["Circle", "FreeText", "Ink", "Line", "Text"], kinds
+    assert kinds == ["Circle", "FreeText", "Ink", "Line", "Square", "Text"], kinds
+    assert sum(E.is_whiteout(a) for a in page.annots()) == 1
     ft = [a for a in page.annots() if a.type[1] == "FreeText"][0]
     disp = E.to_display_rect(page, ft.rect)
     assert abs(disp.x0 - 400) < 1 and abs(disp.y0 - 300) < 1, disp

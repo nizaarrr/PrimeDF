@@ -30,6 +30,7 @@ class ShapeFormatBar:
         self.app, self.tab = app, tab
         self.loading = False
         self.saved_opacity: Optional[str] = None
+        self.saved_fill: Optional[str] = None
         self.shown = False
         self.synced = None
         a = app
@@ -113,7 +114,7 @@ class ShapeFormatBar:
 
         g = a._group(tab, "Atur")
         a._btn(g, "Hapus", lambda: a._view_do(lambda v: v.delete_selected_annot()), icon="delete",
-               tip="Hapus bentuk atau stempel terpilih (Delete)")
+               tip="Hapus bentuk, stempel, atau tutup putih terpilih (Delete)")
 
     def _color_button(self, parent, text: str, var: tk.StringVar, palette, icon: str, none: bool, key: str):
         app = self.app
@@ -160,7 +161,7 @@ class ShapeFormatBar:
         annot = v._annot(v.sel_annot)
         if annot is None or annot.type[1] not in S.RESIZABLE:
             return None
-        return v.sel_annot[0], v.sel_annot[1], annot.type[1], S.display_box(annot.parent, annot)
+        return v.sel_annot[0], v.sel_annot[1], S.kind_of(annot), S.display_box(annot.parent, annot)
 
     def refresh(self, v=None, select_tab: bool = False):
         """Dipanggil saat alat atau pilihan berubah: atur kemunculan tab dan isi kontrolnya."""
@@ -195,8 +196,17 @@ class ShapeFormatBar:
         try:
             if sel:
                 kind = sel[2]
-                st = S.style_of(v._annot(v.sel_annot))
-                if kind not in ("Stamp", "FreeText"):
+                annot = v._annot(v.sel_annot)
+                st = S.style_of(annot)
+                if kind == "Whiteout":
+                    # Warna tutup putih tidak boleh menjadi warna isi bentuk baru berikutnya.
+                    if self.saved_fill is None:
+                        self.saved_fill = a.fill_color.get()
+                    a.fill_color.set(S._hex((annot.colors or {}).get("fill")) or "#ffffff")
+                elif self.saved_fill is not None:
+                    a.fill_color.set(self.saved_fill)
+                    self.saved_fill = None
+                if kind not in ("Stamp", "FreeText", "Whiteout"):
                     a.color.set(st.stroke)
                     a.stroke.set(round(st.width, 1))
                     a.fill_color.set(st.fill or "")
@@ -207,11 +217,15 @@ class ShapeFormatBar:
                 if kind in ("Stamp", "FreeText") and self.saved_opacity is None:
                     # Kepekatan stempel tidak boleh menjadi kepekatan bentuk baru berikutnya.
                     self.saved_opacity = a.opacity.get()
-                a.opacity.set(f"{round(st.opacity * 100)}%")
+                if kind != "Whiteout":
+                    a.opacity.set(f"{round(st.opacity * 100)}%")
                 box = sel[3]
                 self.width_mm.set(f"{box.width * MM:.0f}")
                 self.height_mm.set(f"{box.height * MM:.0f}")
             else:
+                if self.saved_fill is not None:
+                    a.fill_color.set(self.saved_fill)
+                    self.saved_fill = None
                 if self.saved_opacity is not None:
                     a.opacity.set(self.saved_opacity)
                     self.saved_opacity = None
@@ -231,9 +245,10 @@ class ShapeFormatBar:
         self._states(kind, bool(sel))
 
     def _states(self, kind: str, has_sel: bool):
-        plain = kind in ("Stamp", "FreeText")
-        enable = {"stroke": not plain, "fill": kind in S.FILLABLE, "cloud": kind in ("Square", "Polygon"),
-                  "ends": kind in S.LINE_ENDS, "opacity": True, "size": has_sel}
+        plain = kind in ("Stamp", "FreeText", "Whiteout")
+        enable = {"stroke": not plain, "fill": kind in S.FILLABLE or kind == "Whiteout",
+                  "cloud": kind in ("Square", "Polygon"), "ends": kind in S.LINE_ENDS,
+                  "opacity": kind != "Whiteout", "size": has_sel}
         for key, widgets in self.ctrl.items():
             for w in widgets:
                 try:
