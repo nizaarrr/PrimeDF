@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import Optional
 
+import sys
 import tkinter as tk
 from tkinter import font as tkfont
 from tkinter import filedialog, ttk
@@ -16,10 +17,12 @@ from PIL import Image, ImageTk
 
 import editing as E
 import forms as F
+import shapes as SH
 import signing
 import stamps
 from bookmarks import BookmarkPanel
 from editmode import ContentEditor
+from shapeui import SHAPE_TOOLS
 from formui import CropDialog, FieldEditor, HotSpots, LinkDialog, draw_hotspots, follow_link
 from panels import BRAND, BRAND_DEEP, DANGER, EDGE, INK, PAPER, SUNKEN, SURFACE, UI_FONT, place_dialog, tab_moves_focus
 
@@ -37,6 +40,10 @@ TOOL_HINTS = {
     "edit": "Klik teks untuk mengetik, seret untuk memilih teks, seret pegangan di kiri atas blok untuk memindahnya. "
             "Klik gambar untuk memilih; Delete menghapus.",
     "tambah_teks": "Klik di halaman lalu langsung ketik. Format huruf ada di tab Format teks yang muncul.",
+    "awan": "Tarik untuk menggambar kotak bertepi awan.",
+    "panah_dua": "Tarik untuk menggambar panah dua arah.",
+    "poligon": "Klik titik-titik sudutnya, lalu klik ganda atau tekan Enter untuk selesai. Esc membatalkan.",
+    "garis_berantai": "Klik titik-titik garisnya, lalu klik ganda atau tekan Enter untuk selesai. Esc membatalkan.",
     "gambar": "Klik atau tarik kotak di halaman, lalu pilih berkas gambar (misalnya tanda tangan).",
     "tutup_putih": "Tarik kotak untuk menutup area dengan warna putih. Ini bukan redaksi.",
     "hapus_area": "Tarik kotak untuk menghapus isi area itu: teks, bagian gambar, dan garis di dalamnya.",
@@ -57,13 +64,24 @@ TOOL_HINTS = {
 
 MARKUP_TOOL = {"stabilo": "highlight", "garis_bawah": "underline", "coret": "strikeout"}
 TOOL_HINTS_NAMES = {"stabilo": "Stabilo", "garis_bawah": "Garis bawah", "coret": "Coret"}
-DRAG_RECT_TOOLS = {"tutup_putih", "kotak", "elips", "gambar", "hapus_area", "stempel", "tautan", "potong",
+DRAG_RECT_TOOLS = {"tutup_putih", "kotak", "elips", "awan", "gambar", "hapus_area", "stempel", "tautan", "potong",
                    "ttd_digital"}
+LINE_TOOLS = ("garis", "panah", "panah_dua")
+POLY_TOOLS = ("poligon", "garis_berantai")
+HANDLE = 4  # setengah sisi kotak pegangan, dalam piksel
+if sys.platform.startswith("win"):
+    RESIZE_CURSORS = {"nw": "size_nw_se", "se": "size_nw_se", "ne": "size_ne_sw", "sw": "size_ne_sw",
+                      "n": "size_ns", "s": "size_ns", "w": "size_we", "e": "size_we"}
+else:
+    RESIZE_CURSORS = {"nw": "top_left_corner", "se": "bottom_right_corner", "ne": "top_right_corner",
+                      "sw": "bottom_left_corner", "n": "sb_v_double_arrow", "s": "sb_v_double_arrow",
+                      "w": "sb_h_double_arrow", "e": "sb_h_double_arrow"}
 CLICK_TOOLS = ("tangan", "teks")
 DONE_NOTES = {"stabilo": "Stabilo ditambahkan.", "garis_bawah": "Garis bawah ditambahkan.", "coret": "Coretan ditambahkan.",
               "kotak": "Kotak ditambahkan.", "elips": "Elips ditambahkan.", "garis": "Garis ditambahkan.",
               "panah": "Panah ditambahkan.", "pena": "Coretan pena ditambahkan.", "catatan": "Catatan ditempel.",
-              "stempel": "Stempel ditempel.", "gambar": "Gambar disisipkan.", "tutup_putih": "Area ditutup putih."}  # alat yang mengisi formulir dan membuka tautan saat diklik
+              "stempel": "Stempel ditempel.", "gambar": "Gambar disisipkan.", "tutup_putih": "Area ditutup putih.",
+              "awan": "Awan ditambahkan.", "panah_dua": "Panah dua arah ditambahkan."}  # alat yang mengisi formulir dan membuka tautan saat diklik
 ANNOT = pymupdf.PDF_PERM_ANNOTATE
 
 
@@ -251,6 +269,7 @@ class DocView(ttk.Frame):
         self.click = None
         self._annot_page = None
         self.signed = signing.signed_count(document.doc)
+        self.poly: Optional[dict] = None
         self._build()
 
     @property
@@ -338,7 +357,8 @@ class DocView(ttk.Frame):
         c.bind("<End>", lambda e: self.go_to(self.doc.page_count - 1))
         c.bind("<Delete>", self._delete_key)
         c.bind("<Control-c>", lambda e: self.copy_selection())
-        c.bind("<Escape>", lambda e: self.clear_selection())
+        c.bind("<Escape>", lambda e: self.cancel_poly() if self.poly else self.clear_selection())
+        c.bind("<Return>", lambda e: self.finish_poly())
         c.bind("<Enter>", lambda e: self._update_cursor())
         c.bind("<Motion>", self._hover)
         self.refresh(relayout=True)
@@ -362,11 +382,28 @@ class DocView(ttk.Frame):
         top, bottom = self.canvas.canvasy(0), self.canvas.canvasy(self.canvas.winfo_height())
         return top <= y + disp.y0 * self.zoom and y + disp.y1 * self.zoom <= bottom
 
+    def _square_end(self, sx, sy, ex, ey):
+        side = max(abs(ex - sx), abs(ey - sy))
+        return sx + (side if ex >= sx else -side), sy + (side if ey >= sy else -side)
+
     def _hover(self, e):
         if self.content.active:
             self.content.on_hover(e)
             return
         tool = self.app.tool.get()
+        if self.poly:
+            cx, cy = self._event_xy(e)
+            last = self._to_canvas_point(self.poly["pno"], self.poly["pts"][-1])
+            self.canvas.delete("rubber")
+            self.canvas.create_line(*last, cx, cy, fill=DANGER, width=1, dash=(4, 2), tags=("ov", "rubber"))
+            return
+        if tool in ("objek",) + SHAPE_TOOLS + ("stempel",) and self.sel_annot:
+            cx, cy = self._event_xy(e)
+            h = self._handle_at(cx, cy)
+            if h:
+                self.canvas.configure(cursor=RESIZE_CURSORS[h])
+                return
+            self._update_cursor()
         if tool not in CLICK_TOOLS + ("tautan",):
             return
         cx, cy = self._event_xy(e)
@@ -655,12 +692,138 @@ class DocView(ttk.Frame):
         if self.sel_annot and self.sel_annot[0] in visible:
             annot = self._annot(self.sel_annot)
             if annot is not None:
-                x0, y0, x1, y1 = self._to_canvas_rect(self.sel_annot[0], annot.rect)
+                handles = self._handles()
+                if handles:
+                    x0, y0, x1, y1 = self._to_canvas_rect(self.sel_annot[0], SH.display_box(annot.parent, annot))
+                else:
+                    x0, y0, x1, y1 = self._to_canvas_rect(self.sel_annot[0], annot.rect)
                 c.create_rectangle(x0 - 3, y0 - 3, x1 + 3, y1 + 3, outline=BRAND_DEEP, width=2, dash=(5, 3),
                                    tags=("ov",))
+                for hx, hy in handles.values():
+                    c.create_rectangle(hx - HANDLE, hy - HANDLE, hx + HANDLE, hy + HANDLE, fill=SURFACE,
+                                       outline=BRAND_DEEP, width=2, tags=("ov",))
+        if self.poly and self.poly["pno"] in visible and len(self.poly["pts"]) >= 1:
+            pts = []
+            for p in self.poly["pts"]:
+                pts += self._to_canvas_point(self.poly["pno"], p)
+            if len(pts) >= 4:
+                c.create_line(*pts, fill=DANGER, width=2, tags=("ov", "poly"))
+            for i in range(0, len(pts), 2):
+                c.create_oval(pts[i] - 3, pts[i + 1] - 3, pts[i] + 3, pts[i + 1] + 3, fill=DANGER, outline="",
+                              tags=("ov", "poly"))
+        self.app.shape_bar.refresh(self)
         if self.app.tool.get() == "edit":
             self.content.draw(visible)
         c.tag_raise("editor")
+
+    def _to_canvas_point(self, pno: int, p) -> list:
+        y, x, _w, _h = self.layout[pno]
+        return [x + p.x * self.zoom, y + p.y * self.zoom]
+
+    def _handles(self) -> dict:
+        """Pegangan ubah ukuran untuk bentuk atau stempel terpilih (koordinat kanvas)."""
+        if not self.sel_annot:
+            return {}
+        annot = self._annot(self.sel_annot)
+        if annot is None or not SH.can_reshape(annot):
+            return {}
+        x0, y0, x1, y1 = self._to_canvas_rect(self.sel_annot[0], SH.display_box(annot.parent, annot))
+        x0, y0, x1, y1 = x0 - 3, y0 - 3, x1 + 3, y1 + 3
+        mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+        pts = {"nw": (x0, y0), "ne": (x1, y0), "sw": (x0, y1), "se": (x1, y1)}
+        if annot.type[1] != "Stamp":  # stempel hanya dari pojok agar perbandingan sisinya tetap
+            pts.update({"n": (mx, y0), "s": (mx, y1), "w": (x0, my), "e": (x1, my)})
+        return pts
+
+    def _handle_at(self, cx: float, cy: float) -> Optional[str]:
+        for name, (hx, hy) in self._handles().items():
+            if abs(cx - hx) <= HANDLE + 3 and abs(cy - hy) <= HANDLE + 3:
+                return name
+        return None
+
+    def _resized_box(self, box: pymupdf.Rect, handle: str, dx: float, dy: float, keep_ratio: bool) -> pymupdf.Rect:
+        r = pymupdf.Rect(box)
+        if "w" in handle:
+            r.x0 += dx
+        if "e" in handle:
+            r.x1 += dx
+        if "n" in handle:
+            r.y0 += dy
+        if "s" in handle:
+            r.y1 += dy
+        r.normalize()
+        if keep_ratio and box.width > 0 and box.height > 0:
+            scale = max(r.width / box.width, r.height / box.height)
+            w, h = box.width * scale, box.height * scale
+            ax = box.x1 if "w" in handle else box.x0
+            ay = box.y1 if "n" in handle else box.y0
+            r = pymupdf.Rect(ax - w if "w" in handle else ax, ay - h if "n" in handle else ay,
+                             ax if "w" in handle else ax + w, ay if "n" in handle else ay + h)
+        if r.width < 4:
+            r.x1 = r.x0 + 4
+        if r.height < 4 and box.height >= 4:
+            r.y1 = r.y0 + 4
+        return r
+
+    def reshape_selected(self, new_box: pymupdf.Rect, label: str):
+        """Pindah atau ubah ukuran bentuk terpilih; pilihan mengikuti anotasi hasilnya."""
+        if not self.sel_annot:
+            return
+        pno, xref = self.sel_annot
+        with self.document.op(label, need=ANNOT):
+            page = self.doc[pno]
+            new = SH.reshape(page, page.load_annot(xref), new_box)
+            new_xref = new.xref
+            del new, page
+        self.sel_annot = (pno, new_xref)
+        self.changed()
+        self.app.set_status(f"{label}. Ctrl+Z untuk mengurungkan.")
+
+    # Poligon dan garis berantai: klik titik demi titik.
+
+    def cancel_poly(self):
+        if self.poly:
+            self.poly = None
+            self._draw_overlays()
+
+    def finish_poly(self):
+        poly, self.poly = self.poly, None
+        if not poly:
+            return
+        pts = []
+        for p in poly["pts"]:
+            if not pts or abs(p.x - pts[-1].x) + abs(p.y - pts[-1].y) > 1:
+                pts.append(p)
+        closed = poly["tool"] == "poligon"
+        if len(pts) < (3 if closed else 2):
+            self.app.set_status("Butuh paling sedikit " + ("tiga titik untuk poligon." if closed else
+                                                           "dua titik untuk garis berantai."))
+            self._draw_overlays()
+            return
+        try:
+            with self.document.op("Gambar " + ("poligon" if closed else "garis berantai"), need=ANNOT):
+                annot = SH.add_poly(self.doc[poly["pno"]], pts, closed, self.app.shape_bar.style(poly["tool"]))
+                xref = annot.xref
+                del annot
+            self.sel_annot = (poly["pno"], xref)
+        except Exception as ex:  # noqa: BLE001
+            self.app.report_error("Bentuk tidak bisa dibuat.", ex)
+        self.changed()
+        self.app.set_status(("Poligon" if closed else "Garis berantai") + " ditambahkan. Ctrl+Z untuk mengurungkan.")
+
+    def _poly_click(self, pno: int, disp: pymupdf.Point, cx: float, cy: float):
+        tool = self.app.tool.get()
+        if self.poly and (self.poly["pno"] != pno or self.poly["tool"] != tool):
+            self.finish_poly()
+        if not self.poly:
+            self.poly = {"pno": pno, "tool": tool, "pts": [disp]}
+        else:
+            first = self._to_canvas_point(pno, self.poly["pts"][0])
+            if tool == "poligon" and len(self.poly["pts"]) >= 3 and abs(cx - first[0]) + abs(cy - first[1]) < 10:
+                self.finish_poly()  # klik titik pertama menutup poligon
+                return
+            self.poly["pts"].append(disp)
+        self._draw_overlays()
 
     def _selection_bands(self) -> list:
         """Kata terpilih digabung per baris menjadi satu pita, termasuk spasi di antaranya,
@@ -691,8 +854,12 @@ class DocView(ttk.Frame):
         try:
             # Objek halaman harus tetap hidup selama anotasinya dipakai; bila halaman
             # sudah dibuang, mengakses anotasinya membuat PyMuPDF crash.
-            self._annot_page = self.doc[pno]
-            return self._annot_page.load_annot(xref)
+            page = self._annot_page
+            # Pakai objek halaman yang sama selama masih halaman ini: memuat ulang halaman membuat
+            # anotasi yang sudah diambil sebelumnya kehilangan induknya.
+            if page is None or page.parent is not self.doc or page.number != pno:
+                page = self._annot_page = self.doc[pno]
+            return page.load_annot(xref)
         except Exception:  # noqa: BLE001
             return None
 
@@ -755,6 +922,16 @@ class DocView(ttk.Frame):
                 self.clear_selection()
             return
         disp = self._to_display(pno, cx, cy)
+        handle = self._handle_at(cx, cy) if tool in ("objek",) + SHAPE_TOOLS + ("stempel",) else None
+        if handle:
+            annot = self._annot(self.sel_annot)
+            self.drag = {"pno": self.sel_annot[0], "start": disp, "cstart": (cx, cy), "moved": False,
+                         "resize": handle, "box": SH.display_box(annot.parent, annot),
+                         "ratio": annot.type[1] == "Stamp"}
+            return
+        if tool in POLY_TOOLS:
+            self._poly_click(pno, disp, cx, cy)
+            return
         self.drag = {"pno": pno, "start": disp, "cstart": (cx, cy), "moved": False}
         if tool in ("teks",) or tool in MARKUP_TOOL:
             self.sel_pno, self.sel_words = pno, []
@@ -790,6 +967,12 @@ class DocView(ttk.Frame):
         if self.temp_item:
             self.canvas.delete(self.temp_item)
             self.temp_item = None
+        if self.drag.get("resize"):
+            d = self.drag
+            box = self._resized_box(d["box"], d["resize"], (cx - sx) / self.zoom, (cy - sy) / self.zoom, d["ratio"])
+            self.temp_item = self.canvas.create_rectangle(*self._to_canvas_rect(pno, box), outline=BRAND_DEEP,
+                                                          width=2, dash=(5, 3))
+            return
         if tool == "teks" or tool in MARKUP_TOOL:
             page = self.doc[pno]
             p1 = E.to_page_point(page, self.drag["start"])
@@ -799,12 +982,14 @@ class DocView(ttk.Frame):
         elif tool in DRAG_RECT_TOOLS:
             ex, ey = x + disp.x * self.zoom, y + disp.y * self.zoom
             fn = self.canvas.create_oval if tool == "elips" else self.canvas.create_rectangle
+            if tool in ("kotak", "elips", "awan"):
+                ex, ey = (ex, ey) if not (e.state & 0x0001) else self._square_end(sx, sy, ex, ey)
             self.temp_item = fn(sx, sy, ex, ey, outline=INK if tool in ("tutup_putih", "hapus_area") else DANGER,
                                 width=2, dash=(4, 2))
-        elif tool in ("garis", "panah"):
+        elif tool in LINE_TOOLS:
             ex, ey = x + disp.x * self.zoom, y + disp.y * self.zoom
-            self.temp_item = self.canvas.create_line(sx, sy, ex, ey, fill=DANGER, width=2,
-                                                     arrow="last" if tool == "panah" else "none")
+            arrow = {"panah": "last", "panah_dua": "both"}.get(tool, "none")
+            self.temp_item = self.canvas.create_line(sx, sy, ex, ey, fill=DANGER, width=2, arrow=arrow)
         elif tool == "pena":
             self.pen_points.append(disp)
             pts = []
@@ -849,6 +1034,15 @@ class DocView(ttk.Frame):
         big_enough = rect.width * self.zoom > 6 and rect.height * self.zoom > 6
         page = self.doc[pno]
         undo_before = (self.document.undo_name(), len(self.document._undo))
+        if drag.get("resize"):
+            del page
+            if drag["moved"]:
+                box = self._resized_box(drag["box"], drag["resize"], end.x - start.x, end.y - start.y, drag["ratio"])
+                try:
+                    self.reshape_selected(box, "Ubah ukuran")
+                except Exception as ex:  # noqa: BLE001
+                    self.app.report_error("Ukuran tidak bisa diubah.", ex)
+            return
         try:
             if tool in MARKUP_TOOL:
                 if self.sel_words:
@@ -859,6 +1053,12 @@ class DocView(ttk.Frame):
                     self.changed()
             elif tool == "teks":
                 self.app.on_view_changed(self)
+            elif tool == "objek" and drag["moved"] and self.sel_annot and self._handles():
+                annot = self._annot(self.sel_annot)
+                box = SH.display_box(annot.parent, annot)
+                del annot
+                self.reshape_selected(box + (end.x - start.x, end.y - start.y, end.x - start.x, end.y - start.y),
+                                      "Pindah " + SH.LABELS.get(self._annot(self.sel_annot).type[1], "anotasi"))
             elif tool == "objek" and drag["moved"] and self.sel_annot:
                 annot = self._annot(self.sel_annot)
                 if annot is not None and E.can_move(annot):
@@ -892,7 +1092,9 @@ class DocView(ttk.Frame):
                 else:
                     target = stamps.default_rect(start, w, h)
                 with self.document.op("Stempel", need=ANNOT):
-                    stamps.place(self.doc[pno], target, png, stamps.name_of(item))
+                    placed = stamps.place(self.doc[pno], target, png, stamps.name_of(item))
+                    self.sel_annot = (pno, placed.xref)  # langsung terpilih: pegangan ukuran tampil
+                    del placed
                 self.changed()
             elif tool == "tautan":
                 if big_enough:
@@ -924,18 +1126,33 @@ class DocView(ttk.Frame):
                     E.clear_area(self.doc[pno], rect)
                 self.changed()
                 self.app.set_status("Isi area dihapus. Ctrl+Z untuk mengurungkan.")
-            elif tool in ("kotak", "elips") and big_enough:
-                with self.document.op("Gambar " + tool, need=ANNOT):
-                    E.add_shape(self.doc[pno], tool, rect, self.app.color.get(), self.app.stroke.get())
+            elif tool in ("kotak", "elips", "awan") and big_enough:
+                if e.state & 0x0001:  # Shift: persegi atau lingkaran
+                    side = max(rect.width, rect.height)
+                    rect = pymupdf.Rect(start.x if end.x >= start.x else start.x - side,
+                                        start.y if end.y >= start.y else start.y - side,
+                                        (start.x if end.x >= start.x else start.x - side) + side,
+                                        (start.y if end.y >= start.y else start.y - side) + side)
+                with self.document.op({"kotak": "Gambar kotak", "elips": "Gambar elips", "awan": "Gambar awan"}[tool],
+                                      need=ANNOT):
+                    annot = SH.add_box(self.doc[pno], "elips" if tool == "elips" else "kotak", rect,
+                                       self.app.shape_bar.style(tool))
+                    self.sel_annot = (pno, annot.xref)
+                    del annot
                 self.changed()
-            elif tool in ("garis", "panah") and drag["moved"] and (abs(end.x - start.x) + abs(end.y - start.y)) * self.zoom > 6:
-                with self.document.op("Gambar " + tool, need=ANNOT):
-                    E.add_line(self.doc[pno], start, end, self.app.color.get(), self.app.stroke.get(),
-                               arrow=tool == "panah")
+            elif tool in LINE_TOOLS and drag["moved"] and (abs(end.x - start.x) + abs(end.y - start.y)) * self.zoom > 6:
+                with self.document.op("Gambar " + tool.replace("_dua", " dua arah"), need=ANNOT):
+                    annot = SH.add_line(self.doc[pno], start, end, self.app.shape_bar.style(tool))
+                    self.sel_annot = (pno, annot.xref)
+                    del annot
                 self.changed()
             elif tool == "pena" and len(self.pen_points) > 1:
                 with self.document.op("Coretan pena", need=ANNOT):
-                    E.add_ink(self.doc[pno], self.pen_points, self.app.color.get(), self.app.stroke.get())
+                    st = self.app.shape_bar.style(tool)
+                    annot = E.add_ink(self.doc[pno], self.pen_points, st.stroke, st.width)
+                    SH.apply_style(annot, st)
+                    self.sel_annot = (pno, annot.xref)
+                    del annot
                 self.changed()
         except Exception as ex:  # noqa: BLE001
             self.app.report_error("Perubahan tidak bisa diterapkan.", ex)
@@ -953,6 +1170,9 @@ class DocView(ttk.Frame):
         return "break"
 
     def _double(self, e):
+        if self.poly:
+            self.finish_poly()
+            return "break"
         if self.app.tool.get() != "objek":
             return
         cx, cy = self._event_xy(e)

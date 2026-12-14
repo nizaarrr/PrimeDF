@@ -26,6 +26,7 @@ import forms as F
 from docview import TOOL_HINTS, DocView, wheel_steps
 import printing
 from protect import ProtectDialog
+from shapeui import ShapeFormatBar
 import signing
 from signui import CompareDialog, IdManager, SignDialog, VerifyDialog
 import stamps
@@ -200,6 +201,10 @@ class App:
         self.color = tk.StringVar(value="#C0392B")       # garis bawah, coret, bentuk, pena
         self.mark_color = tk.StringVar(value="#FFE14D")  # stabilo
         self.text_color = tk.StringVar(value="#000000")  # teks baru
+        self.fill_color = tk.StringVar(value="")         # isi bentuk; kosong berarti tanpa isian
+        self.cloudy = tk.BooleanVar(value=False)
+        self.opacity = tk.StringVar(value="100%")
+        self.LINE_COLORS = LINE_COLORS
         self.stamp_item: Optional[dict] = None
         self.font_size = tk.IntVar(value=12)
         self.stroke = tk.DoubleVar(value=1.5)
@@ -241,6 +246,8 @@ class App:
         st.configure("Ribbon.TFrame", background=SURFACE)
         st.configure("Group.TLabel", background=SURFACE, foreground=MUTED, font=(UI_FONT, 9))
         st.configure("Ribbon.TLabel", background=SURFACE, foreground=INK)
+        st.configure("Ribbon.TCheckbutton", background=SURFACE, foreground=INK)
+        st.map("Ribbon.TCheckbutton", background=[("active", BRAND_TINT), ("disabled", SURFACE)])
         st.configure("Rib.TButton", background=SURFACE, bordercolor=SURFACE, lightcolor=SURFACE, darkcolor=SURFACE,
                      padding=(8, 3), width=0)
         st.map("Rib.TButton",
@@ -520,8 +527,13 @@ class App:
         self.doc_widgets.append(self.stamp_btn)
         Tooltip(self.stamp_btn, "Pilih stempel, lalu klik di halaman")
         g = self._group(t, "Gambar bentuk")
-        for text, val, ic in (("Kotak", "kotak", "rect"), ("Elips", "elips", "ellipse"), ("Garis", "garis", "line"),
-                              ("Panah", "panah", "arrow"), ("Pena bebas", "pena", "pen")):
+        for text, val, ic in (("Kotak", "kotak", "rect"), ("Elips", "elips", "ellipse"),
+                              ("Awan", "awan", "cloud_shape"), ("Poligon (klik titik-titik, klik ganda untuk selesai)",
+                                                                "poligon", "polygon"),
+                              ("Garis", "garis", "line"), ("Panah", "panah", "arrow"),
+                              ("Panah dua arah", "panah_dua", "arrow_both"),
+                              ("Garis berantai (klik titik-titik, klik ganda untuk selesai)", "garis_berantai",
+                               "polyline"), ("Pena bebas", "pena", "pen")):
             self._tool(g, text, val, icon=ic, only=True)
         g = self._group(t, "Gaya")
         self._color_menu(g, "Warna", self.color, LINE_COLORS, "color",
@@ -626,6 +638,9 @@ class App:
         self.format_tab = tab("Format teks")
         self.format_bar = FormatBar(self, self.format_tab)
         rb.hide(self.format_tab)
+        self.shape_tab = tab("Format bentuk")
+        self.shape_bar = ShapeFormatBar(self, self.shape_tab)
+        rb.hide(self.shape_tab)
 
         rb.select(1)
         tk.Frame(self.root, background=EDGE, height=1).pack(fill="x")
@@ -853,6 +868,7 @@ class App:
         self.set_status(TOOL_HINTS.get(tool, ""))
         for v in self.views:
             v.content.commit()
+            v.cancel_poly()
             if tool != "edit":
                 v.content.sel_image = None
                 v.content.hover = None
@@ -861,6 +877,7 @@ class App:
                 v.clear_selection()
             else:
                 v._draw_overlays()
+        self.shape_bar.refresh()
 
     def commit_edits(self):
         """Terapkan kotak edit teks yang masih terbuka sebelum menyimpan, menutup, atau mengurungkan."""
@@ -1715,7 +1732,7 @@ class App:
     def _fill_stamp_menu(self):
         m = self.stamp_menu
         m.delete(0, "end")
-        for item in stamps.PRESETS:
+        for item in stamps.visible_presets():
             m.add_command(label=stamps.label_of(item), command=lambda i=item: self.choose_stamp(i))
         own = stamps.load_library()
         if own:
@@ -1725,12 +1742,12 @@ class App:
         m.add_separator()
         m.add_command(label="Buat stempel teks…", command=self.new_text_stamp)
         m.add_command(label="Tambah stempel dari gambar…", command=self.new_image_stamp)
-        if own:
-            sub = tk.Menu(m, tearoff=0, background=SURFACE, foreground=INK, activebackground=BRAND,
-                          activeforeground=INK, font=(UI_FONT, 10))
-            for item in own:
-                sub.add_command(label=stamps.label_of(item), command=lambda i=item: self.delete_stamp(i))
-            m.add_cascade(label="Hapus stempel buatan sendiri", menu=sub)
+        m.add_command(label="Kelola stempel…", command=self.manage_stamps)
+
+    def manage_stamps(self):
+        item = stamps.StampManager(self.root).result
+        if item:
+            self.choose_stamp(item)
 
     def choose_stamp(self, item: dict):
         self.stamp_item = item
@@ -1752,13 +1769,6 @@ class App:
         if item:
             stamps.save_library(stamps.load_library() + [item])
             self.choose_stamp(item)
-
-    def delete_stamp(self, item: dict):
-        if messagebox.askyesno(core.APP_NAME, f"Hapus stempel '{stamps.label_of(item)}' dari daftar?\n\n"
-                               "Stempel yang sudah ditempel di dokumen tidak ikut terhapus.", parent=self.root):
-            stamps.remove_from_library(item)
-            if self.stamp_item == item:
-                self.stamp_item = None
 
     def compress_current(self):
         v = self.view
